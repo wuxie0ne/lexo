@@ -1,0 +1,115 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { DesktopInput, Insight, Workspace } from "./Desktop";
+
+const { call, events } = vi.hoisted(() => ({
+  call: vi.fn(), events: new Map<string, () => void>(),
+}));
+vi.mock("@wailsio/runtime", () => ({
+  Call: { ByName: call },
+  Events: { On(name: string, fn: () => void) {
+    events.set(name, fn);
+    return () => events.delete(name);
+  } },
+}));
+
+afterEach(() => { vi.unstubAllGlobals(); call.mockReset(); events.clear(); });
+
+it("flushes the final draft before hiding and cleans up window events", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  call.mockImplementation(async (name: string) => name.endsWith("Recent") ? ["last"] : undefined);
+  const view = render(<DesktopInput />);
+  await screen.findByText("last");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "new" } });
+  await act(async () => events.get("input:close")!());
+  const calls = call.mock.calls.map(([name]) => name);
+  expect(call).toHaveBeenCalledWith("main.ShellService.SaveDraft", expect.any(String), "new");
+  expect(calls.indexOf("main.ShellService.HideInput")).toBeGreaterThan(calls.indexOf("main.ShellService.SaveDraft"));
+  expect(screen.getByRole("textbox")).toHaveValue("");
+  view.unmount();
+  expect(events.size).toBe(0);
+});
+
+it("does not deliver twice when saving fails and Escape retries", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  let fail = true;
+  call.mockImplementation(async (name: string) => {
+    if (name.endsWith("Recent")) return [];
+    if (name.endsWith("Generate")) return ["Output"];
+    if (name.endsWith("SaveOutput") && fail) throw new Error();
+  });
+  render(<DesktopInput />);
+  const editor = screen.getByRole("textbox");
+  fireEvent.change(editor, { target: { value: "原文" } });
+  fireEvent.keyDown(editor, {key:"Enter"});
+  await screen.findByText("Output");
+  fireEvent.keyDown(editor, {key:"Enter"});
+  await screen.findByText(/已插入/);
+  fail = false;
+  await act(async () => { fireEvent.keyDown(editor, {key:"Escape"}); });
+  expect(call.mock.calls.filter(([name]) => name.endsWith(".Insert"))).toHaveLength(1);
+  expect(call.mock.calls.filter(([name]) => name.endsWith(".SaveOutput"))).toHaveLength(2);
+  expect(call).toHaveBeenCalledWith("main.ShellService.HideInput");
+});
+
+it("preserves the latest insight when an earlier response arrives late", async () => {
+  let resolve!: (value: string) => void;
+  call.mockResolvedValueOnce({records: [], terms: []}).mockResolvedValueOnce({ id: "1", text: "old" })
+    .mockImplementationOnce(() => new Promise<string>(done => { resolve = done; }))
+    .mockResolvedValueOnce({ id: "2", text: "new" }).mockResolvedValueOnce("最新");
+  const view = render(<Insight />);
+  await screen.findByText("old");
+  await act(async () => events.get("insight:query")!());
+  await act(async () => resolve("过期"));
+  expect(screen.getByText("最新")).toBeInTheDocument();
+  expect(screen.queryByText("过期")).toBeNull();
+  view.unmount();
+  expect(events.size).toBe(0);
+});
+
+it("keeps Input and Insight independent for both lookup and candidate preview", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  let query = {};
+  call.mockImplementation(async (method: string, arg: unknown) => {
+    switch (method) {
+      case "main.ShellService.Recent": return [];
+      case "main.ShellService.Library": return {records: [], terms: []};
+      case "main.ShellService.Generate": return ["First", "Second"];
+      case "main.ShellService.CurrentQuery": return query;
+      case "main.ShellService.Inspect": query = arg!; events.get("insight:query")!(); return;
+      case "main.ShellService.Lookup": return "翻译结果";
+      case "main.ShellService.Analyze": return {kind:"sentence", meaning:"表达解析"};
+    }
+  });
+  const input = render(<DesktopInput />);
+  const insight = render(<Insight />);
+  const editor = screen.getByRole("textbox");
+  fireEvent.change(editor, {target:{value:"Original"}});
+  fireEvent.keyDown(editor,{key:"Enter",ctrlKey:true});
+  await screen.findByText("翻译结果");
+  expect(query).toMatchObject({lookup:true,text:"Original"});
+  fireEvent.click(screen.getByLabelText("关闭"));
+  expect(call).toHaveBeenCalledWith("main.ShellService.HideInsight");
+  expect(editor).toHaveValue("Original");
+  fireEvent.keyDown(editor,{key:"Enter"});
+  await screen.findByText("First");
+  fireEvent.keyDown(editor,{key:"Tab"});
+  await screen.findByRole("heading",{name:"First"});
+  expect(query).toMatchObject({lookup:false,text:"First"});
+  fireEvent.keyDown(editor,{key:"ArrowDown"});
+  expect(query).toMatchObject({text:"First"});
+  await act(async () => {fireEvent.keyDown(editor,{key:"Escape"});});
+  input.unmount();
+  expect(screen.getByRole("heading",{name:"First"})).toBeVisible();
+  insight.unmount();
+  expect(events.size).toBe(0);
+});
+
+it("does not forward a saved key to a different endpoint", async () => {
+  call.mockResolvedValueOnce({records: [], terms: []}).mockResolvedValueOnce([]).mockResolvedValueOnce({ baseURL: "http://localhost", key: "example", model: "a", translation: "", analysis: "" });
+  render(<Workspace />);
+  fireEvent.click(screen.getByText("设置"));
+  fireEvent.change(await screen.findByLabelText(/API 地址/), { target: { value: "http://localhost:1234" } });
+  fireEvent.click(screen.getByText("测试连接"));
+  await waitFor(() => expect(call).toHaveBeenLastCalledWith("main.ShellService.TestSettings", expect.objectContaining({ key: "" })));
+});

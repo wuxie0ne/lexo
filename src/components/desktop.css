@@ -1,0 +1,74 @@
+.lexo-native .lexo-input { width: 100%; }
+.lexo-native .lexo-input textarea { max-height: 184px; }
+.lexo-native .lexo-input ul { max-height: 281px; }
+
+.lexo-panel {
+  color-scheme: light dark;
+  background: Canvas;
+  color: CanvasText;
+  min-height: 100dvh;
+  padding: 24px max(24px, (100% - 560px) / 2);
+  overflow-wrap: anywhere;
+}
+.lexo-panel h2 { font-size: 20px; line-height: 1.5; }
+.lexo-panel p, .lexo-panel h2 { white-space: pre-wrap; }
+.lexo-panel p { opacity: .75; line-height: 1.7; }
+.lexo-panel label { display: block; font-size: 14px; margin-block: 16px; }
+.lexo-panel input, .lexo-panel button {
+  color: inherit;
+  background: color-mix(in srgb, CanvasText 5%, Canvas);
+  border: 1px solid color-mix(in srgb, CanvasText 15%, Canvas);
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+.lexo-panel input { width: 100%; margin-top: 6px; }
+.lexo-panel button { cursor: pointer; margin-right: 8px; }
+.lexo-panel button[type=submit] { background: CanvasText; color: Canvas; }
+.lexo-panel .lexo-close { float: right; border: 0; padding: 4px 10px; font-size: 20px; }
+.insight { height: 100dvh; overflow: auto; }
+.workspace {
+  display: grid;
+  grid-template-columns: 132px minmax(210px, 30%) 1fr;
+  height: 100dvh;
+  color-scheme: light dark;
+  color: CanvasText;
+  background: Canvas;
+  --muted: color-mix(in srgb, CanvasText 7%, Canvas);
+}
+.workspace > * { min-width: 0; overflow-y: auto; }
+.workspace nav, .workspace aside { padding: 16px 10px; border-right: 1px solid var(--muted); }
+.workspace nav { display: flex; flex-direction: column; background: var(--muted); }
+.workspace nav strong { padding: 8px 12px 24px; font-size: 21px; }
+.workspace nav button:last-child { margin-top: auto; }
+.workspace nav + main { grid-column: 2 / -1; }
+.workspace :is(nav,aside) button, .workspace .context-row {
+  display: block;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  border-radius: 9px;
+  font-size: 15px;
+  padding: 12px;
+  width: 100%;
+}
+.workspace aside button, .workspace small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace small { display: block; opacity: .65; margin-top: 5px; }
+.workspace :is(nav,aside) button[aria-pressed=true], .workspace button:hover { background: color-mix(in srgb, CanvasText 11%, Canvas); }
+.workspace aside input { width: 100%; color: inherit; background: var(--muted); border: none; padding: 10px; border-radius: 8px; margin-bottom: 12px; }
+.lexo-panel section { margin: 20px 0; border-top: 1px solid color-mix(in srgb, CanvasText 12%, Canvas); padding-top: 16px; }
+.lexo-panel select { color: inherit; padding: 6px; border-radius: 6px; }
+.study button { margin: 0; padding: 4px 8px; font-size: 14px; }
+.study .term, .study .speak, .study .token-btn { display: inline; padding: 0; border: none; background: none; font-size: inherit; line-height: 1.7; text-align: left; overflow-wrap: anywhere; }
+.study .term:hover { text-decoration: underline; }
+.study .speak { font-size: 12px; margin: 0 8px; opacity: .65; }
+.study .study-actions { display: flex; align-items: center; gap: 8px; }
+.study-actions label { margin: 0; }
+.study-actions input { width: auto; }
+.study .sentence-line, .study .phonics-consonant, .study .vocab-default { color: inherit; }
+.study .phonics-word { flex-wrap: wrap; }
+.study h3 { font-size: 14px; opacity: .65; }
+.study p { margin-top: 4px; }
+.study .token-btn.vocab-unknown { color: #c37213; }
+.study .token-btn.vocab-review { color: #8973cc; }

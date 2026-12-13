@@ -1,0 +1,28 @@
+[tools]
+node = "lts"
+pnpm = "latest"
+go = "1.27.3"
+
+[tasks."build:frontend"]
+description = "Build the React bundle embedded in the desktop app"
+run = "pnpm build"
+
+[tasks.dev]
+description = "Run the Wails app on a supported desktop host"
+depends = ["build:frontend"]
+run = "go run ."
+
+[tasks.release]
+description = "Build portable macOS ARM64 and Windows AMD64 ZIPs (optionally pass one target)"
+depends = ["build:frontend"]
+run = "go run ./cmd/release"
+
+[tasks.build]
+description = "Build both portable release ZIPs"
+depends = ["release"]
+
+[tasks.check]
+run = ["pnpm typecheck", "go vet ./cmd/... ./internal/..."]
+
+[tasks.test]
+run = ["pnpm test", "go test ./cmd/... ./internal/..."]

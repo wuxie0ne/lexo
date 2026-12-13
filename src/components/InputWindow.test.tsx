@@ -1,0 +1,121 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, it, vi } from "vitest";
+import { InputWindow } from "./InputWindow";
+
+function setup() {
+  const api = {
+    recent: ["Check code", "recheck", "检查\n文件"],
+    generate: vi.fn(async (_text: string) => ["First", "Second"]),
+    insert: vi.fn(async (_text: string) => {}),
+    inspect: vi.fn(), close: vi.fn(),
+  };
+  render(<InputWindow {...api} />);
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox");
+  return { ...api, input, key: (key: string) => fireEvent.keyDown(input, { key }),
+    edit: (value: string) => fireEvent.change(input, { target: { value } }) };
+}
+
+it("opens with only an empty focused editor and unselected recents; collapses when empty", () => {
+  const { input, edit, generate } = setup();
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue("");
+  expect(screen.getAllByRole("option", { selected: false })).toHaveLength(3);
+  expect(input.parentElement?.children).toHaveLength(2);
+  edit("xyz");
+  expect(input.parentElement?.children).toHaveLength(1);
+  expect(generate).not.toHaveBeenCalled();
+});
+
+it("browses a stable snapshot, restores the filter and refilters on edit", () => {
+  const { input, edit, key } = setup();
+  edit("check");
+  key("ArrowDown");
+  expect(input).toHaveValue("Check code");
+  key("ArrowDown");
+  expect(input).toHaveValue("recheck");
+  key("ArrowUp");
+  key("ArrowUp");
+  expect(input).toHaveValue("check");
+  key("ArrowDown");
+  edit("code");
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+});
+
+it("leaves selection and copy to the editor and does not save mere browsing", async () => {
+  const user = userEvent.setup();
+  const { input, key, close } = setup();
+  key("ArrowDown");
+  expect(input).toHaveFocus();
+  await user.keyboard("{Control>}a{/Control}");
+  expect((await user.copy())?.getData("text/plain")).toBe("Check code");
+  key("Escape");
+  expect(close).toHaveBeenCalledWith("");
+});
+
+it("preserves native multiline navigation, Shift+Enter and IME confirmation", () => {
+  const { edit, input, key, generate, close } = setup();
+  edit("检查\n文件");
+  input.setSelectionRange(1, 1);
+  expect(key("ArrowDown")).toBe(true);
+  expect(fireEvent.keyDown(input, { key: "Enter", shiftKey: true })).toBe(true);
+  fireEvent.compositionStart(input);
+  key("Enter"); key("Escape");
+  fireEvent.compositionEnd(input);
+  fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+  expect(generate).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+});
+
+it("queries the original and inspects the selected candidate without replacing the draft", async () => {
+  const { edit, input, key, generate, inspect, insert, close } = setup();
+  edit("中文");
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+  expect(inspect).toHaveBeenCalledWith("中文");
+  expect(generate).not.toHaveBeenCalled();
+  key("Enter");
+  expect(await screen.findByRole("option", { selected: true })).toHaveTextContent("First");
+  key("ArrowDown"); key("Tab");
+  expect(inspect).toHaveBeenLastCalledWith("Second", true);
+  expect(input).toHaveValue("中文");
+  key("Enter"); key("Enter");
+  await act(async () => {});
+  expect(insert).toHaveBeenCalledExactlyOnceWith("Second");
+  expect(close).toHaveBeenCalledWith("中文", "Second");
+});
+
+it("ignores early confirmation and late responses after editing or dismissal", async () => {
+  const { edit, key, input, generate, insert } = setup();
+  for (const cancel of [() => edit("改写"), () => key("Escape")]) {
+    edit("原文");
+    key("Enter"); key("Enter");
+    cancel();
+    await act(async () => {});
+    expect(screen.queryByText("First")).not.toBeInTheDocument();
+  }
+  expect(input).toHaveValue("");
+  expect(generate).toHaveBeenCalledTimes(2);
+  expect(insert).not.toHaveBeenCalled();
+});
+
+it("returns undelivered text to the editor for native copy", async () => {
+  const { edit, input, key, insert, close } = setup();
+  insert.mockRejectedValueOnce(new Error());
+  edit("原文"); key("Enter");
+  await screen.findByText("First");
+  key("Enter");
+  await screen.findByRole("alert");
+  expect(input).toHaveValue("First");
+  expect(close).not.toHaveBeenCalled();
+});
+
+it("keeps the original on failure and lets the user retry", async () => {
+  const { edit, input, generate, key } = setup();
+  generate.mockRejectedValueOnce(new Error());
+  edit("原文"); key("Enter");
+  await screen.findByRole("alert");
+  expect(input).toHaveValue("原文");
+  key("Enter");
+  await screen.findByText("First");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
