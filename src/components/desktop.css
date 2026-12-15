@@ -1,7 +1,3 @@
-.lexo-native .lexo-input { width: 100%; }
-.lexo-native .lexo-input textarea { max-height: 184px; }
-.lexo-native .lexo-input ul { max-height: 281px; }
-
 .lexo-panel {
   color-scheme: light dark;
   background: Canvas;
@@ -24,23 +20,20 @@
 .lexo-panel input { width: 100%; margin-top: 6px; }
 .lexo-panel button { cursor: pointer; margin-right: 8px; }
 .lexo-panel button[type=submit] { background: CanvasText; color: Canvas; }
-.lexo-panel .lexo-close { float: right; border: 0; padding: 4px 10px; font-size: 20px; }
-.insight { height: 100dvh; overflow: auto; }
 .workspace {
   display: grid;
   grid-template-columns: 132px minmax(210px, 30%) 1fr;
   height: 100dvh;
   color-scheme: light dark;
-  color: CanvasText;
-  background: Canvas;
-  --muted: color-mix(in srgb, CanvasText 7%, Canvas);
+
+  grid-template-rows: minmax(0, 1fr);
+  accent-color: var(--accent);
 }
 .workspace > * { min-width: 0; overflow-y: auto; }
 .workspace nav, .workspace aside { padding: 16px 10px; border-right: 1px solid var(--muted); }
 .workspace nav { display: flex; flex-direction: column; background: var(--muted); }
-.workspace nav strong { padding: 8px 12px 24px; font-size: 21px; }
 .workspace nav button:last-child { margin-top: auto; }
-.workspace nav + main { grid-column: 2 / -1; }
+
 .workspace :is(nav,aside) button, .workspace .context-row {
   display: block;
   cursor: pointer;
@@ -72,3 +65,205 @@
 .study p { margin-top: 4px; }
 .study .token-btn.vocab-unknown { color: #c37213; }
 .study .token-btn.vocab-review { color: #8973cc; }
+
+.workspace nav { gap: 5px; background: transparent; border-color: var(--line); }
+.workspace nav button { display: flex; gap: 10px; align-items: center; font-size: 14px; }
+.workspace nav svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+.workspace :is(nav,aside) button[aria-pressed=true] { background: var(--soft); color: var(--accent); font-weight: 600; }
+.workspace aside, .workspace .lexo-panel { background: var(--surface); color: inherit; border-color: var(--line); }
+.workspace aside input { font-size: 14px; padding: 11px 13px; }
+.workspace :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.workspace .preferences { grid-column: 2 / -1; overflow: hidden; font-size: 14px; }
+.preferences form { display: grid; grid-template-rows: minmax(0,1fr) auto; height: 100%; }
+.pref-scroll { overflow-y: auto; scrollbar-width: thin; }
+.pref-body { max-width: 790px; padding: 18px 28px; margin: auto; }
+.preferences header, .preferences footer { display: flex; gap: 12px; align-items: center; }
+.preferences header { margin-bottom: 13px; color: var(--secondary); font-size: 12px; }
+.preferences h1 { margin: 0; font-size: 23px; color: var(--accent); }
+.preferences h2 { font-size: 15px; margin: 0; }
+.preferences fieldset { margin: 0; padding: 0; min-width: 0; border: 0; display: grid; gap: 14px; }
+.preferences section { background: var(--surface); border: 1px solid var(--line); border-radius: 11px; padding: 15px 20px; display: grid; gap: 12px; min-width: 0; }
+.preferences p { margin: 0; color: var(--secondary); font-size: 12px; line-height: 1.6; }
+.preferences summary { cursor: pointer; color: var(--accent); font-size: 13px; }
+.preferences details[open] summary { margin-bottom: 12px; }
+.pref-pair, .pref-shortcut { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0,1fr); gap: 16px; align-items: center; }
+.preferences label { font-size: 13px; display: block; min-width: 0; }
+.preferences b { float: right; color: var(--accent); }
+.preferences :is(input,select,button) { font-size: 14px; color: inherit; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); height: 37px; padding: 0 11px; }
+.preferences :is(input,select) { width: 100%; min-width: 0; display: block; margin-top: 6px; }
+.preferences input[type=range] { padding: 0; }
+.preferences .pref-shortcut { grid-template-columns: minmax(0,1fr) auto; }
+.shortcut-actions { display: flex; align-items: center; gap: 8px; }
+.shortcut-actions button:first-child { min-width: 158px; padding-inline: 9px; font-weight: 600; }
+.shortcut-actions button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: var(--soft); }
+.shortcut-actions button:last-child { padding: 0 6px; font-size: 13px; color: var(--accent); border: none; }
+.shortcut-actions button:disabled { cursor: default; opacity: .55; }
+.pref-shortcut p { margin-top: 4px; }
+.preferences footer { background: var(--surface); border-top: 1px solid var(--line); padding: 13px 24px; }
+.preferences footer span { flex: 1; font-size: 13px; color: var(--accent); overflow-wrap: anywhere; }
+.preferences footer [role=alert] { color: light-dark(#ad243b,#ff9da7); }
+.preferences button { cursor: pointer; padding-inline: 17px; white-space: nowrap; }
+.preferences button[type=submit] { color: white; background: #4e5daa; border-color: transparent; font-weight: 600; }
+.preferences button[type=submit]:hover { background: #424eb9; }
+.preferences button:disabled { opacity: .6; cursor: default; }
+@media (max-width: 760px) {
+  .workspace { grid-template-columns: 105px 195px 1fr; }
+  .pref-body { padding: 16px; }
+  .preferences section { padding: 14px; }
+  .preferences footer { padding: 10px 14px; gap: 8px; }
+  .preferences button { padding-inline: 12px; }
+  .pref-pair, .pref-shortcut { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+
+.study { margin-top: 12px; font-size: 15px; line-height: 1.6; }
+.insight .study { margin-top: 0; }
+.study .study-lead, .study section {
+  border: 1px solid var(--line); background: var(--surface);
+  border-radius: 11px; padding: 16px 18px; margin: 0 0 14px;
+}
+.study .study-lead { background: linear-gradient(120deg,var(--soft),var(--surface)); }
+.study .study-lead h2 { font-size: 21px; letter-spacing: -.35px; line-height: 1.42; margin: 0; }
+.study p { opacity: 1; color: var(--secondary); font-size: 14px; margin: 3px 0 0; }
+.study .study-lead p { margin-top: 9px; font-size: 16px; color: inherit; }
+.study .study-actions { margin-top: 15px; gap: 12px; }
+.study .study-actions label { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--secondary); }
+.study-actions input { margin: 0; accent-color: var(--accent); }
+.study button { color: var(--accent); background: var(--soft); border: 0; }
+.study > button, .study > select { margin-bottom: 12px; padding: 7px 12px; }
+.study button.speak { display: inline-grid; place-items: center; min-width: 29px; height: 29px; border-radius: 50%; margin: 0; color: var(--accent); opacity: 1; background: var(--soft); }
+.study button.speak svg { width: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.study .study-actions .speak { background: #5261d4; color: white; width: 33px; height: 33px; }
+.study .study-actions button:last-child { color: var(--secondary); background: transparent; font-size: 13px; }
+.study h3 { margin: 0 0 10px; color: var(--accent); font-size: 13px; opacity: 1; }
+.study section > div { display: grid; grid-template-columns: minmax(0,1fr) auto; column-gap: 10px; align-items: center; }
+.study section > div + div { margin-top: 11px; padding-top: 11px; border-top: 1px solid var(--line); }
+.study section > div > p { grid-column: 1/-1; }
+.study button.term { color: inherit; font-weight: 550; }
+.study button.term:hover { color: var(--accent); }
+.study .study-meaning { margin: 0 3px 14px; }
+.study .phonics-meta, .study .phonics-sound-hint { color: var(--secondary); }
+.study .phonics-word { background: var(--surface); }
+.study .speak:hover { filter: brightness(1.15); }
+
+/* Shared desktop palette, with translucent native backdrops. */
+html:has(.workspace, .insight), body:has(.workspace, .insight) {
+  color-scheme: light dark;
+  background: transparent;
+}
+.workspace, .insight {
+  --accent: light-dark(#435488,#c4cdec);
+  --secondary: light-dark(#62636c,#b3b3bc);
+  --surface: light-dark(#ffffffa8,#ffffff08);
+  --line: light-dark(#20232e19,#ffffff16);
+  --muted: light-dark(#20232e0b,#ffffff0a);
+  --soft: light-dark(#23253416,#ffffff1d);
+  --hover: light-dark(#2325340c,#ffffff0e);
+  --panel: light-dark(#fafafcde,#19191dd9);
+  background: linear-gradient(115deg,#ffffff08,transparent 55%),var(--panel);
+  color: light-dark(#202128,#f4f4f6);
+  scrollbar-width: thin;
+  font-size: 14px;
+}
+.workspace > *, .pref-scroll { scrollbar-width: thin; }
+.workspace nav { padding: 14px 9px; gap: 3px; }
+.workspace :is(nav,aside) button { padding: 10px 11px; border-radius: 7px; font-size: 14px; }
+.workspace :is(nav,aside) button:hover, .workspace .context-row:hover { background: var(--hover); }
+.workspace :is(nav,aside) button[aria-pressed=true] {
+  background: var(--soft); color: inherit; box-shadow: inset 0 0 0 1px var(--line); font-weight: 500;
+}
+.workspace aside { padding: 14px 8px; background: transparent; }
+.workspace aside input { border: 1px solid var(--line); padding: 9px 12px; }
+.workspace aside small { font-size: 12px; color: var(--secondary); opacity: 1; }
+.workspace .lexo-panel { background: var(--muted); }
+.workspace .lexo-panel > p[role=status] { margin: 32vh auto 0; max-width: 26em; text-align: center; }
+.workspace .lexo-panel > section button { margin: 0 6px 6px 0; padding: 5px 9px; font-size: 13px; }
+.workspace .context-row { margin-top: 6px; padding: 11px; background: var(--surface); border: 1px solid var(--line); }
+.preferences h1 { font-size: 20px; color: inherit; }
+.preferences header { color: inherit; }
+.preferences header span { color: var(--secondary); }
+.preferences :is(input,select), .lexo-panel select { background: var(--muted); border: 1px solid var(--line); }
+.preferences option, .lexo-panel option { background: Canvas; color: CanvasText; }
+.preferences .voice-head { display: flex; align-items: center; justify-content: space-between; }
+.voice-head button { height: 29px; font-size: 13px; padding: 0 12px; }
+.preferences footer { background: var(--muted); }
+.study .study-lead { background: linear-gradient(125deg,var(--hover),var(--surface)); }
+.study .study-lead h2 { font-size: 20px; font-weight: 600; }
+.study .study-actions .speak { background: var(--soft); color: inherit; border: 1px solid var(--line); }
+.study button.speak:hover { background: var(--soft); }
+
+/* The header stays put. The unconstrained inner column reports its natural height. */
+.insight {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+  padding: 0;
+  font: 14px/1.48 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei", sans-serif;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.insight-title {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+  color: var(--secondary);
+}
+.insight-grip {
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  height: 37px;
+  cursor: grab;
+  font-size: 12px;
+  font-weight: 500;
+}
+.insight-grip:active { cursor: grabbing; }
+.insight-grip svg { width: 16px; fill: currentColor; opacity: .7; pointer-events: none; }
+.insight-title button {
+  display: grid; place-items: center; width: 28px; height: 27px; padding: 0; margin: 0;
+  border: none; border-radius: 6px; background: transparent;
+}
+.insight-title button svg {
+  width: 17px; stroke: currentColor; fill: none; stroke-linejoin: round;
+  stroke-linecap: round; stroke-width: 1.7; pointer-events: none;
+}
+.insight-title button:hover { color: CanvasText; background: var(--hover); }
+.insight-pin svg { transform: rotate(38deg); }
+.insight-pin[aria-pressed=true] { color: var(--accent); background: var(--soft); }
+.insight-pin[aria-pressed=true] svg { transform: none; fill: currentColor; }
+.insight-scroll { min-height: 0; overflow: auto; scrollbar-width: thin; overscroll-behavior: contain; }
+.insight-content { padding: 11px 15px 12px; display: flow-root; }
+.insight-content > h2, .insight .study-lead h2 {
+  margin: 0; font-size: 18px; line-height: 1.34; font-weight: 620;
+  letter-spacing: -.24px; text-wrap: pretty;
+}
+.insight .study { font-size: 14px; line-height: 1.45; }
+.insight .study-lead { background: none; padding: 0; border: none; margin-bottom: 9px; }
+.insight .study-lead p { margin-top: 4px; font-size: 14px; line-height: 1.55; }
+.insight .study-actions { gap: 9px; margin-top: 8px; }
+.insight .study-actions label, .insight .study-actions button:last-child { font-size: 12px; }
+.insight .study-actions .speak { width: 27px; height: 27px; }
+.insight .study section {
+  padding: 9px 0 0; margin: 10px 0 0; background: transparent;
+  border: none; border-top: 1px solid var(--line); border-radius: 0;
+}
+.insight .study h3 { font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+.insight .study p { line-height: 1.5; }
+.insight .study .study-meaning, .insight-content > p { margin: 5px 0 8px; font-size: 13px; }
+.insight .study section > div { column-gap: 6px; align-items: start; }
+.insight .study section > div + div { margin-top: 10px; padding: 0; border: 0; }
+.insight .study section p { grid-column: 1 / -1; margin: 1px 0 0; font-size: 13px; line-height: 1.52; }
+.insight .study button.term { font-size: 15px; line-height: 1.42; font-weight: 500; }
+.insight .study section .speak { grid-area: 1 / 2; min-width: 22px; height: 22px; background: transparent; }
+.insight .study section .speak:hover { background: var(--soft); }
+.insight .study > button, .insight .study > select { padding: 4px 9px; margin: 0 0 4px; font-size: 12px; }
+.insight .study .study-back { margin-bottom: 8px; }
+.insight .phonics-word { font-size: 23px; margin: 2px 0; background: transparent; }
+.insight .phonics-meta { font-size: 13px; gap: 6px; margin: 2px 0 7px; flex-wrap: wrap; }
+.insight .phonics-vowel { color: light-dark(#a04318,#efac7b); }
+.insight .study > :last-child { margin-bottom: 0; }

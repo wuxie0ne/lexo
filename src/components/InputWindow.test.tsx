@@ -119,3 +119,15 @@ it("keeps the original on failure and lets the user retry", async () => {
   await screen.findByText("First");
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("keeps keyboard selection when the pointer rests on a different row", () => {
+  const { input, key } = setup();
+  key("ArrowDown");
+  const rows = screen.getAllByRole("option");
+  fireEvent.mouseOver(rows[1]);
+  expect(screen.getByRole("option", {selected:true})).toBe(rows[0]);
+  expect(input).toHaveValue("Check code");
+  fireEvent.click(rows[1]);
+  expect(input).toHaveValue("recheck");
+  expect(document.querySelector(".lexo-input footer")).toBeNull();
+});

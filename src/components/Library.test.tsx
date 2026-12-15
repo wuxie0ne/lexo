@@ -60,6 +60,11 @@ it("searches and navigates both ways without auto-enrolment, then learns and del
   const search = screen.getByRole("searchbox");
   fireEvent.change(search, { target: { value: "nonexistent" } });
   expect(screen.queryByText("请检查。")).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("没有匹配的结果");
+  fireEvent.click(screen.getByRole("button", { name: "表达" }));
+  expect(screen.getByRole("status")).toHaveTextContent("暂无表达");
+  expect(search).toHaveValue("");
+  fireEvent.click(screen.getByRole("button", { name: "历史" }));
   fireEvent.change(search, { target: { value: "请" } });
   fireEvent.click(screen.getByText("请检查。"));
   fireEvent.click(screen.getByText("check"));
@@ -69,4 +74,68 @@ it("searches and navigates both ways without auto-enrolment, then learns and del
   fireEvent.click(screen.getByText("Please check."));
   fireEvent.click(screen.getByText("删除记录"));
   await waitFor(() => expect(api).toHaveBeenCalledWith("DeleteRecord", "x"));
+});
+
+it("keeps settings drafts across tabs and separates testing from saving", async () => {
+  api.mockImplementation(async method => {
+    if (method === "Settings") return { baseURL: "https://old.example/v1", model: "test", key: "fake", hotkey: "CmdOrCtrl+Shift+L", rate: 1 };
+    if (method === "Library") return { records: [], terms: [] };
+    return undefined;
+  });
+  render(<Workspace />);
+  fireEvent.click(screen.getByText("设置"));
+  const address = await screen.findByLabelText("API 地址");
+  fireEvent.change(address, {target: {value:" https://new.example/v1 "}});
+  expect(screen.getByLabelText("API 密钥")).toHaveValue("");
+  fireEvent.click(screen.getByText("历史"));
+  expect(screen.queryByRole("button", {name:"保存设置"})).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name:"设置"}));
+  fireEvent.click(screen.getByText("测试连接"));
+  await screen.findByText("连接成功");
+  expect(api).toHaveBeenCalledWith("TestSettings", expect.objectContaining({baseURL:"https://new.example/v1", key:""}));
+  expect(api.mock.calls.some(([m])=>m==="SaveSettings")).toBe(false);
+  fireEvent.click(screen.getByText("保存设置"));
+  await screen.findByText("已保存");
+  expect(screen.getByLabelText("API 地址")).toHaveValue("https://new.example/v1");
+});
+
+it("records a shortcut, cancels invalid input, reports conflicts and resets", async () => {
+  api.mockImplementation(async method => {
+    if (method === "Settings") return {hotkey:"CmdOrCtrl+Shift+L",rate:1};
+    if (method === "Library") return {records:[],terms:[]};
+    if (method === "SaveSettings") throw new Error("快捷键无效或被占用");
+  });
+  render(<Workspace />);
+  fireEvent.click(screen.getByText("设置"));
+  const key = await screen.findByRole("button",{name:"全局快捷键"});
+  fireEvent.click(key);
+  fireEvent.keyDown(key,{key:"j",code:"KeyJ"});
+  expect(key).toHaveAttribute("aria-pressed","true");
+  fireEvent.keyDown(key,{key:"Escape"});
+  expect(key).toHaveTextContent("Ctrl+Shift+L");
+  fireEvent.click(key);
+  fireEvent.keyDown(key,{key:"J",code:"KeyJ",ctrlKey:true,shiftKey:true});
+  expect(key).toHaveTextContent("Ctrl+Shift+J");
+  fireEvent.click(screen.getByText("保存设置"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("被占用");
+  expect(api).toHaveBeenCalledWith("SaveSettings",expect.objectContaining({hotkey:"CmdOrCtrl+Shift+J"}));
+  fireEvent.click(screen.getByText("恢复默认"));
+  expect(key).toHaveTextContent("Ctrl+Shift+L");
+});
+
+it("previews MiMo with its own key and saves without configuring translation", async () => {
+  api.mockImplementation(async name => {
+    if (name === "Library") return {records:[],terms:[]};
+    if (name === "Settings") return {rate:1,voice:""};
+  });
+  render(<Workspace />);
+  fireEvent.click(screen.getByText("设置"));
+  fireEvent.change(await screen.findByLabelText("语音服务"), {target:{value:"mimo"}});
+  fireEvent.click(screen.getByText("试听"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("MiMo 语音密钥");
+  fireEvent.change(screen.getByLabelText("MiMo 语音密钥"), {target:{value:" fake "}});
+  await act(async()=>fireEvent.click(screen.getByText("试听")));
+  expect(api).toHaveBeenCalledWith("PreviewVoice",expect.objectContaining({ttsProvider:"mimo",ttsVoice:"Chloe",ttsKey:"fake",key:""}));
+  await act(async()=>fireEvent.click(screen.getByText("保存设置")));
+  expect(api).toHaveBeenCalledWith("SaveSettings",expect.objectContaining({ttsKey:"fake",key:""}));
 });

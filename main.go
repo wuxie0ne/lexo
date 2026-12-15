@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -35,21 +36,40 @@ func main() {
 		log.Fatal(err)
 	}
 	defer db.Close()
-	app := application.New(application.Options{Name: "Lexo", Assets: application.AssetOptions{Handler: application.AssetFileServerFS(frontend)}, Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true}})
+	app := application.New(application.Options{Name: "Lexo", Icon: trayIcon, Assets: application.AssetOptions{Handler: application.AssetFileServerFS(frontend)}, Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true}})
 	shell := &ShellService{db: db, app: app}
 	app.RegisterService(application.NewService(shell))
 	defer shell.player.Stop()
-	shell.workspace = app.Window.NewWithOptions(application.WebviewWindowOptions{Name: "workspace", Title: "Lexo", URL: "/?window=workspace", Width: 980, Height: 680, MinWidth: 640, MinHeight: 480})
-	shell.input = floating(app, "input", 720, 64)
-	shell.insight = floating(app, "insight", 400, 520)
+	shell.workspace = app.Window.NewWithOptions(application.WebviewWindowOptions{Name: "workspace", BackgroundType: application.BackgroundTypeTranslucent, Windows: application.WindowsWindow{BackdropType: application.Acrylic}, Mac: application.MacWindow{Backdrop: application.MacBackdropTranslucent}, Title: "Lexo", URL: "/?window=workspace", Width: 980, Height: 680, MinWidth: 640, MinHeight: 480})
+	shell.input = floating(app, "input", 680, 58)
+	shell.insight = floating(app, "insight", 408, 130)
 	for _, w := range []*application.WebviewWindow{shell.workspace, shell.input, shell.insight} {
 		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 			e.Cancel()
 			if w == shell.input {
 				shell.requestClose()
+			} else if w == shell.insight {
+				shell.HideInsight()
 			} else {
 				w.Hide()
 			}
+		})
+	}
+	// Inspect briefly transfers focus back to Input. Wait for native activation
+	// to settle before dismissing either member of the popup pair.
+	for _, w := range []*application.WebviewWindow{shell.input, shell.insight} {
+		w.OnWindowEvent(events.Common.WindowLostFocus, func(*application.WindowEvent) {
+			time.AfterFunc(100*time.Millisecond, func() {
+				application.InvokeSync(func() {
+					if shell.input.IsFocused() {
+						return
+					}
+					if shell.input.IsVisible() && !shell.delivered {
+						shell.requestClose()
+					}
+					shell.dismissInsight()
+				})
+			})
 		})
 	}
 	menu := app.NewMenu()
@@ -61,6 +81,7 @@ func main() {
 		}
 	})
 	menu.Add("Workspace").OnClick(func(*application.Context) {
+		application.InvokeSync(func() { followDesktop(shell.workspace, nil) })
 		shell.workspace.Show()
 		shell.workspace.UnMinimise()
 		shell.workspace.Focus()
@@ -80,6 +101,12 @@ func floating(app *application.App, name string, width, height int) *application
 		Frameless: true, AlwaysOnTop: true, DisableResize: true,
 		Windows: application.WindowsWindow{HiddenOnTaskbar: true},
 	}
+	opts.CloseButtonState = application.ButtonHidden
+	opts.MinimiseButtonState = application.ButtonHidden
+	opts.MaximiseButtonState = application.ButtonHidden
+	opts.BackgroundType = application.BackgroundTypeTranslucent
+	opts.Windows.BackdropType = application.Acrylic
+	opts.Mac.Backdrop = application.MacBackdropTranslucent
 	if name == "insight" {
 		opts.Mac.WindowClass = application.MacWindowClassPanel
 		opts.Mac.PanelPreferences.NonActivating = true
@@ -92,6 +119,15 @@ func (s *ShellService) Speak(text string, repeat bool) error {
 	cfg, err := s.Settings()
 	if err != nil {
 		return err
+	}
+	return s.readAloud(cfg, text, repeat)
+}
+func (s *ShellService) PreviewVoice(cfg model.Settings) error {
+	return s.readAloud(cfg, "Good morning. Let's practice English together.", false)
+}
+func (s *ShellService) readAloud(cfg model.Settings, text string, repeat bool) error {
+	if cfg.TTSProvider == "mimo" {
+		return s.player.PlayMiMo(speech.MiMo{Key: cfg.TTSKey, Voice: cfg.TTSVoice, Style: cfg.TTSStyle}, text, repeat)
 	}
 	return s.player.Play(text, cfg.Voice, cfg.Rate, repeat)
 }
@@ -125,9 +161,9 @@ func (s *ShellService) ResizeInput(height int) {
 		return
 	}
 	a := screen.WorkArea
-	w := min(720, a.Width)
-	top := min(a.Height*3/5, max(0, a.Height-480))
-	s.input.SetBounds(application.Rect{X: a.X + (a.Width-w)/2, Y: a.Y + top, Width: w, Height: min(max(64, height), a.Height-top)})
+	w := min(680, a.Width)
+	top := min(a.Height*2/3, max(0, a.Height-400))
+	s.input.SetBounds(application.Rect{X: a.X + (a.Width-w)/2, Y: a.Y + top, Width: w, Height: min(max(58, height), a.Height-top)})
 }
 func (s *ShellService) Recent(session string) ([]string, error) {
 	s.db.StartSession(session)
@@ -148,8 +184,11 @@ func (s *ShellService) SaveDraft(session, text string) error {
 }
 func (s *ShellService) HideInput() {
 	application.InvokeSync(func() {
+		// A click outside must keep focus where the user put it.
+		restore := !s.delivered && s.input.IsFocused()
 		s.input.Hide()
-		if !s.delivered {
+		s.dismissInsight()
+		if restore {
 			s.original.restore()
 		}
 		s.original.release()
@@ -159,7 +198,7 @@ func (s *ShellService) HideInput() {
 
 func (s *ShellService) toggle() {
 	application.InvokeSync(func() {
-		if s.input.IsVisible() {
+		if followDesktop(s.input, nil) && s.input.IsVisible() {
 			s.requestClose()
 			return
 		}
@@ -173,7 +212,7 @@ func (s *ShellService) toggle() {
 		s.mu.Lock()
 		s.screen = screen
 		s.mu.Unlock()
-		s.ResizeInput(64)
+		s.ResizeInput(58)
 		s.input.Show()
 		s.input.Focus()
 		s.input.DispatchWailsEvent(&application.CustomEvent{Name: "input:focus"})
@@ -199,7 +238,8 @@ func (s *ShellService) SaveOutput(session, source, text string) error {
 
 func (s *ShellService) bind(key string) error {
 	return application.InvokeSyncWithError(func() error {
-		if s.hotkey == key {
+		// Wails canonicalizes modifier order and native aliases (Ctrl and CmdOrCtrl on Windows).
+		if s.hotkey != "" && s.app.GlobalShortcut.IsRegistered(key) {
 			return nil
 		}
 		if err := s.app.GlobalShortcut.Register(key, s.toggle); err != nil {
@@ -215,29 +255,84 @@ func (s *ShellService) bind(key string) error {
 		return nil
 	})
 }
-func (s *ShellService) HideInsight() { s.player.Stop(); s.insight.Hide() }
+
+// Native placement and visibility changes are serialized on the UI thread.
+func (s *ShellService) dismissInsight() {
+	if s.insight.IsVisible() && !s.insight.IsFocused() && !s.CurrentQuery().Pinned {
+		s.closeInsight()
+	}
+}
+func (s *ShellService) closeInsight() {
+	s.mu.Lock()
+	s.current = Query{}
+	s.mu.Unlock()
+	s.player.Stop()
+	s.insight.Hide()
+	s.insight.DispatchWailsEvent(&application.CustomEvent{Name: "insight:closed"})
+}
+func (s *ShellService) HideInsight() { application.InvokeSync(s.closeInsight) }
+func (s *ShellService) PinInsight(id string, pinned bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id == "" || s.current.ID != id {
+		return false
+	}
+	s.current.Pinned = pinned
+	return true
+}
 
 type Query struct {
+	Pinned  bool   `json:"pinned"`
 	Session string `json:"session"`
 	ID      string `json:"id"`
 	Text    string `json:"text"`
 	Lookup  bool   `json:"lookup"`
 }
 
+func insightRect(area application.Rect, height int) application.Rect {
+	w, h := min(408, area.Width-24), min(max(104, height), min(576, area.Height-32))
+	return application.Rect{X: area.X + area.Width - w - 16, Y: area.Y + area.Height - h - 16, Width: w, Height: h}
+}
 func (s *ShellService) Inspect(q Query) {
-	s.mu.Lock()
-	s.current = q
-	s.mu.Unlock()
-	if screen, err := s.input.GetScreen(); err == nil && screen != nil {
-		a := screen.WorkArea
-		w, h := min(400, a.Width), min(520, a.Height)
-		s.insight.SetBounds(application.Rect{X: a.X + max(0, a.Width-w-16), Y: a.Y + max(0, a.Height-h-16), Width: w, Height: h})
-	}
-	s.insight.Show()
-	s.insight.DispatchWailsEvent(&application.CustomEvent{Name: "insight:query"})
-	if s.input.IsVisible() && s.insight.IsFocused() {
-		s.input.Focus()
-	}
+	application.InvokeSync(func() {
+		s.mu.Lock()
+		q.Pinned = s.current.Pinned
+		s.current = q
+		s.mu.Unlock()
+		followDesktop(s.insight, s.input)
+		if screen, err := s.input.GetScreen(); err == nil && screen != nil {
+			s.insight.SetBounds(insightRect(screen.WorkArea, 130))
+		}
+		s.insight.Show()
+		s.insight.DispatchWailsEvent(&application.CustomEvent{Name: "insight:query"})
+		if s.input.IsVisible() && s.insight.IsFocused() {
+			s.input.Focus()
+		}
+	})
+}
+
+func (s *ShellService) ResizeInsight(id string, height int) {
+	application.InvokeSync(func() {
+		if id == "" || s.CurrentQuery().ID != id || !s.insight.IsVisible() {
+			return
+		}
+		screen, err := s.insight.GetScreen()
+		if err != nil || screen == nil {
+			return
+		}
+		area := screen.WorkArea
+		old := s.insight.Bounds()
+		next := insightRect(area, height)
+		// Preserve a dragged title bar when a late analysis changes the height.
+		dx, dy := old.X-next.X, old.Y+old.Height-next.Y-next.Height
+		if dx < -2 || dx > 2 || dy < -2 || dy > 2 {
+			next.X = max(area.X, min(old.X, area.X+area.Width-next.Width))
+			next.Y = max(area.Y, min(old.Y, area.Y+area.Height-next.Height))
+		}
+		if old != next {
+			s.insight.SetBounds(next)
+		}
+	})
 }
 func (s *ShellService) CurrentQuery() Query { s.mu.Lock(); defer s.mu.Unlock(); return s.current }
 func (s *ShellService) Settings() (model.Settings, error) {
@@ -251,7 +346,7 @@ func (s *ShellService) Settings() (model.Settings, error) {
 	return cfg, err
 }
 func (s *ShellService) SaveSettings(settings model.Settings) error {
-	if err := settings.Validate(); err != nil {
+	if err := settings.ValidateForSave(); err != nil {
 		return err
 	}
 	if err := s.bind(settings.Hotkey); err != nil {

@@ -53,6 +53,7 @@ it("does not deliver twice when saving fails and Escape retries", async () => {
 });
 
 it("preserves the latest insight when an earlier response arrives late", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   let resolve!: (value: string) => void;
   call.mockResolvedValueOnce({records: [], terms: []}).mockResolvedValueOnce({ id: "1", text: "old" })
     .mockImplementationOnce(() => new Promise<string>(done => { resolve = done; }))
@@ -112,4 +113,32 @@ it("does not forward a saved key to a different endpoint", async () => {
   fireEvent.change(await screen.findByLabelText(/API 地址/), { target: { value: "http://localhost:1234" } });
   fireEvent.click(screen.getByText("测试连接"));
   await waitFor(() => expect(call).toHaveBeenLastCalledWith("main.ShellService.TestSettings", expect.objectContaining({ key: "" })));
+});
+
+it("resizes the current insight and pins it only until it is closed", async () => {
+  let resize = () => {};
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(fn: () => void) { resize = fn; }
+    observe() {} disconnect() {}
+  });
+  call.mockImplementation(async (name: string) => {
+    if (name.endsWith("CurrentQuery")) return {id:"sample",text:"Hi",lookup:true};
+    if (name.endsWith("Lookup")) return "你好";
+    if (name.endsWith("PinInsight")) return true;
+    if (name.endsWith("Analyze")) return {kind:"expression",meaning:"你好"};
+  });
+  render(<Insight />);
+  await screen.findByText("你好");
+  resize();
+  expect(call).toHaveBeenCalledWith("main.ShellService.ResizeInsight","sample",expect.any(Number));
+  const pin = screen.getByLabelText("固定窗口");
+  expect(pin).toHaveAttribute("aria-pressed","false");
+  await act(async () => fireEvent.click(pin));
+  expect(pin).toHaveAttribute("aria-pressed","true");
+  expect(call).toHaveBeenCalledWith("main.ShellService.PinInsight","sample",true);
+  fireEvent.keyDown(window,{key:"Escape"});
+  expect(call).toHaveBeenCalledWith("main.ShellService.HideInsight");
+  act(() => events.get("insight:closed")!());
+  expect(pin).toHaveAttribute("aria-pressed","false");
+  expect(screen.queryByText("你好")).toBeNull();
 });

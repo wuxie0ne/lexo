@@ -42,7 +42,15 @@ func (t target) restore() bool {
 	if _, err := windows.GetWindowThreadProcessId(t.window, &pid); err != nil || pid == 0 || pid != t.pid {
 		return false
 	}
-	user32.NewProc("SetForegroundWindow").Call(uintptr(t.window))
+	if ok, _, _ := user32.NewProc("SetForegroundWindow").Call(uintptr(t.window)); ok == 0 {
+		return false
+	}
+	// Activation across UI threads is asynchronous. Let the target process
+	// the activation before checking the original window and focused field.
+	const wmNull, smtoAbortIfHung = 0, 2
+	if ok, _, _ := user32.NewProc("SendMessageTimeoutW").Call(uintptr(t.window), wmNull, 0, 0, smtoAbortIfHung, 200, 0); ok == 0 {
+		return false
+	}
 	return capture() == t
 }
 func (t target) release() {}

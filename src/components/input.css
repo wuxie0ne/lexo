@@ -1,77 +1,93 @@
 .lexo-preview {
   height: 100dvh;
-  padding: min(60dvh, max(12px, 100dvh - 460px)) 12px 0;
-  background: #e7e9ee;
+  padding: min(66dvh, max(12px, 100dvh - 400px)) 12px 0;
+  background: light-dark(#e7e9ee, #16171b);
+}
+
+html:has(.lexo-native), body:has(.lexo-native) {
+  background: transparent;
+  overflow: hidden;
+  color-scheme: light dark;
 }
 
 .lexo-input {
-  --line: #12162016;
-  --active: #18203410;
-  width: min(720px, 100%);
+  color-scheme: light dark;
+  --line: light-dark(#20232e1a, #ffffff18);
+  --muted: light-dark(#62646e, #b3b3bc);
+  --hover: light-dark(#2325340b, #ffffff0e);
+  --selected: light-dark(#23253416, #ffffff1d);
+  width: min(680px, 100%);
   margin-inline: auto;
   overflow: hidden;
-  color: #20222a;
-  background: #fdfdfd;
+  color: light-dark(#202128, #f4f4f6);
+  background: linear-gradient(115deg, #ffffff08, transparent 55%),
+    light-dark(rgb(250 250 252 / 85%), rgb(25 25 29 / 79%));
   border: 1px solid var(--line);
-  border-radius: 16px;
-  box-shadow: 0 16px 48px #13162226, 0 3px 10px #1316220a;
+  box-shadow: inset 0 1px #ffffff0d;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.lexo-preview .lexo-input {
+  border-radius: 13px;
+  box-shadow: 0 12px 36px #0002;
+  backdrop-filter: blur(24px);
 }
 
 .lexo-input textarea {
   display: block;
   width: 100%;
-  min-height: 64px;
-  max-height: min(184px, 40dvh);
-  padding: 17px 22px;
+  min-height: 56px;
+  max-height: 140px;
+  padding: 14px 19px;
   resize: none;
   outline: none;
   border: none;
   background: transparent;
   color: inherit;
-  caret-color: #6789e3;
-  font-size: 20px;
-  line-height: 30px;
+  font-size: 17px;
+  line-height: 28px;
 }
-
-.lexo-input ul {
-  max-height: min(281px, 48dvh);
-  overflow: auto;
-  margin: 0;
-  padding: 8px;
-  list-style: none;
+.lexo-input textarea::placeholder { color: var(--muted); }
+.lexo-input .choice-label {
   border-top: 1px solid var(--line);
+  padding: 11px 18px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 17px;
 }
-
+.lexo-input ul {
+  max-height: 210px;
+  overflow: auto;
+  scrollbar-width: thin;
+  margin: 0;
+  padding: 2px 8px 8px;
+  list-style: none;
+}
 .lexo-input li {
   cursor: pointer;
-  border-radius: 9px;
-  padding: 10px 14px;
-  line-height: 24px;
+  border-radius: 7px;
+  padding: 8px 11px;
+  line-height: 22px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: background-color 90ms ease;
 }
-
-.lexo-input li:hover { background: var(--line); }
-.lexo-input li[aria-selected="true"] { background: var(--active); }
+.lexo-input li:hover { background-color: var(--hover); }
+.lexo-input li[aria-selected="true"] {
+  background-color: var(--selected);
+  box-shadow: inset 0 0 0 1px light-dark(#23253408, #ffffff09);
+}
 .lexo-input ul[aria-label="英文候选"] li {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-
 .lexo-input [role="status"], .lexo-input [role="alert"] {
-  padding: 0 22px 14px;
-  font-size: 14px;
-  opacity: .75;
+  padding: 0 19px 12px;
+  font-size: 13px;
+  color: var(--muted);
 }
-
-@media (prefers-color-scheme: dark) {
-  .lexo-preview { background: #151619; }
-  .lexo-input {
-    color-scheme: dark;
-    --line: #ffffff12;
-    --active: #ffffff1f;
-    color: #f1f1f3;
-    background: #26272b;
-  }
+@media (prefers-reduced-motion: reduce) {
+  .lexo-input li { transition: none; }
 }

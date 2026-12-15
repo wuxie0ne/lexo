@@ -21,7 +21,7 @@ func (s *Store) Settings() (model.Settings, error) {
 }
 
 func (s *Store) SaveSettings(settings model.Settings) error {
-	if err := settings.Validate(); err != nil {
+	if err := settings.ValidateForSave(); err != nil {
 		return err
 	}
 	data, err := json.Marshal(settings)

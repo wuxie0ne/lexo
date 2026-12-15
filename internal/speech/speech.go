@@ -15,7 +15,9 @@ import (
 const initVoice = `Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; [Console]::OutputEncoding=[Text.Encoding]::UTF8; `
 
 func powershell(ctx context.Context, script string) *exec.Cmd {
-	return exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", initVoice+script)
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", initVoice+script)
+	configureSpeechProcess(cmd)
+	return cmd
 }
 func Voices() []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -79,7 +81,10 @@ func (p *Player) Play(text, voice string, rate float64, repeat bool) error {
 			cmd.Env = append(os.Environ(), "LEXO_VOICE="+voice, fmt.Sprintf("LEXO_RATE=%d", int((rate-1)*8)))
 		}
 		cmd.Stdin = strings.NewReader(text)
-		return cmd.Run()
+		if err := cmd.Run(); err != nil {
+			return errors.New("本地朗读失败，请检查系统语音")
+		}
+		return nil
 	})
 }
 func (p *Player) run(repeat bool, speak func(context.Context) error) error {
@@ -97,7 +102,7 @@ func (p *Player) run(repeat bool, speak func(context.Context) error) error {
 			return nil
 		}
 		if err != nil {
-			return errors.New("本地朗读失败，请检查系统语音")
+			return err
 		}
 		if !repeat {
 			return nil

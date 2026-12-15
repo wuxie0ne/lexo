@@ -1,7 +1,7 @@
 [tools]
 node = "lts"
 pnpm = "latest"
-go = "1.27.3"
+go = "1.27"
 
 [tasks."build:frontend"]
 description = "Build the React bundle embedded in the desktop app"

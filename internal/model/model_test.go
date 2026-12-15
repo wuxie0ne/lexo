@@ -60,3 +60,47 @@ func TestRejectInvalidResponses(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalPreferences(t *testing.T) {
+	s := Settings{Hotkey: "CmdOrCtrl+Shift+L", Rate: 1.2}
+	if s.ValidateForSave() != nil || s.Validate() == nil {
+		t.Fatal("local settings must not enable API calls")
+	}
+	s.Model = "incomplete"
+	if s.ValidateForSave() == nil {
+		t.Fatal("partial config")
+	}
+}
+
+func TestCachedTranslations(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": `["Hello"]`}}}})
+	}))
+	defer srv.Close()
+	s := Settings{BaseURL: srv.URL, Model: "model"}
+	for range 2 {
+		if _, err := s.Generate(t.Context(), "你好"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Lookup(t.Context(), "你好"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 2 {
+		t.Fatal(calls)
+	}
+	s.Analysis = "other"
+	if _, err := s.Lookup(t.Context(), "你好"); err != nil || calls != 3 {
+		t.Fatal(err, calls)
+	}
+	for range 2 {
+		if err := s.Test(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 5 {
+		t.Fatal("connection test must bypass cache")
+	}
+}

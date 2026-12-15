@@ -107,7 +107,7 @@ export function InputWindow({ recent, generate, inspect, insert, close, onDraft 
 
   return (
     <section className="lexo-input">
-      <textarea ref={editor} autoFocus rows={1} spellCheck={false} aria-label="Lexo 输入"
+      <textarea ref={editor} autoFocus rows={1} placeholder="输入中文或英文…" spellCheck={false} aria-label="Lexo 输入"
         value={text} readOnly={busy === "inserting"} onKeyDown={keyDown}
         aria-controls={items.length ? "input-options" : undefined}
         aria-activedescendant={items[active] ? `option-${active}` : undefined}
@@ -123,17 +123,20 @@ export function InputWindow({ recent, generate, inspect, insert, close, onDraft 
       {busy === "generating" && <div role="status">正在生成…</div>}
       {error && <div role="alert">{error}</div>}
       {items.length > 0 && (
-        <ul id="input-options" role="listbox" aria-label={picking ? "英文候选" : "最近输入"}>
-          {items.map((item, i) => (
-            <li key={i} id={`option-${i}`} role="option" aria-selected={active === i}
-              ref={active === i ? selected : null}
-              onMouseDown={e => e.preventDefault()}
-              onClick={() => {
-                if (!busy && !composing.current) (picking ? setChoice : setBrowse)(i);
-                editor.current?.focus();
-              }}>{item}</li>
-          ))}
-        </ul>
+        <div>
+          <div className="choice-label">{picking ? "英文候选" : "最近输入"}</div>
+          <ul id="input-options" role="listbox" aria-label={picking ? "英文候选" : "最近输入"}>
+            {items.map((item, i) => (
+              <li key={i} id={`option-${i}`} role="option" aria-selected={active === i}
+                ref={active === i ? selected : null}
+                onMouseDown={e => e.preventDefault()}
+                onClick={() => {
+                  if (!busy && !composing.current) (picking ? setChoice : setBrowse)(i);
+                  editor.current?.focus();
+                }}>{item}</li>
+            ))}
+          </ul>
+        </div>
       )}
     </section>
   );

@@ -107,3 +107,5 @@ func (t target) insert(text string) bool {
 	}
 	return ax.set(current, ns("AXSelectedText"), ns(text)) == 0
 }
+
+func followDesktop(_, _ *application.WebviewWindow) bool { return true }

@@ -40,10 +40,13 @@ const Repeat = createContext(false);
 function Play({ text }: {text: string}) {
   const [error, setError] = useState(false);
   const repeat = useContext(Repeat);
+  const [playing, setPlaying] = useState(false);
   return <button className="speak" aria-label={`朗读 ${text}`} onClick={() => {
     setError(false);
-    void shell("Speak", text, !!repeat).catch(() => setError(true));
-  }}>{error ? "朗读失败" : "▶"}</button>;
+    if (playing) { void shell("StopSpeech"); return; }
+    setPlaying(true);
+    void shell("Speak", text, !!repeat).catch(() => setError(true)).finally(() => setPlaying(false));
+  }}>{error ? "朗读失败" : playing ? "■" : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q6 6 0 12"/></svg>}</button>;
 }
 
 export function Familiarity({ kind, word, status, refresh }: {
@@ -90,11 +93,14 @@ export function Study({ english, translation, event = "", preview = false, terms
     return () => { clearTimeout(timer); generation.current++; };
   }, []);
 
+  function scrollHost() {
+    return article.current!.closest<HTMLElement>(".insight-scroll") ?? article.current!.parentElement!;
+  }
   function explore(value: string) {
     const text = value.trim();
     if (!text || text === page.text) return;
     const next = { text, context: page.text };
-    const host = article.current!.parentElement!;
+    const host = scrollHost();
     setStack([...stack.slice(0, -1), { ...page, scroll: host.scrollTop }, next]);
     host.scrollTop = 0;
     setGrammar(false);
@@ -106,33 +112,37 @@ export function Study({ english, translation, event = "", preview = false, terms
     setGrammar(false);
     setStack(stack.slice(0, -1));
     requestAnimationFrame(() => {
-      if (article.current) article.current.parentElement!.scrollTop = stack[stack.length - 2].scroll ?? 0;
+      if (article.current) scrollHost().scrollTop = stack[stack.length - 2].scroll ?? 0;
     });
   }
   const visual = a?.kind === "sentence" && grammar;
   return <Repeat.Provider value={repeat}><article ref={article} className="study">
-    <div className="study-actions">
-      {stack.length > 1 && <button onClick={back}>← 返回</button>}
-      <Play text={page.text} />
-      <label><input type="checkbox" checked={repeat} onChange={e => setRepeat(e.target.checked)} /> 循环</label>
-      <button onClick={() => void shell("StopSpeech")}>停止</button>
+    {stack.length > 1 && <button className="study-back" onClick={back}>← 返回</button>}
+    <div className="study-lead">
+      {visual ? <SentenceDetail analysis={{ translation: "", chunks: a.chunks,
+        tokens: page.text.split(/\s+/).map((text, index) => ({ text, index, lemma: text })) }}
+        vocabMap={statuses} onToggleVocab={() => {}} onSpeak={() => {}} explore={explore} />
+        : <h2>{page.text}</h2>}
+      {stack.length === 1 && translation && <p>{translation}</p>}
+      <div className="study-actions">
+        <Play text={page.text} />
+        <label><input type="checkbox" checked={repeat} onChange={e => setRepeat(e.target.checked)} /> 循环</label>
+        <button onClick={() => void shell("StopSpeech")}>停止</button>
+      </div>
     </div>
-    {visual ? <SentenceDetail analysis={{ translation: "", chunks: a.chunks,
-      tokens: page.text.split(/\s+/).map((text, index) => ({ text, index, lemma: text })) }}
-      vocabMap={statuses} onToggleVocab={() => {}} onSpeak={() => {}} explore={explore} />
-      : <h2>{page.text}</h2>}
-    {stack.length === 1 && translation && <p>{translation}</p>}
     {loading ? <p role="status">解析中…</p> : !a && <button onClick={() => void analyze(page)}>{page.failed ? "解析失败，重试" : "查看解析"}</button>}
     {a && <>
       {a.kind === "word" && <Phonics analysis={a} />}
-      {(stack.length > 1 || a.meaning !== translation) && <p>{a.meaning}</p>}
+      {(stack.length > 1 || a.meaning !== translation) && <p className="study-meaning">{a.meaning}</p>}
       {(a.kind === "word" || a.kind === "expression") && <Familiarity kind={a.kind} word={page.text} status={statuses[page.text.toLowerCase()]} refresh={refresh} />}
       {a.kind === "sentence" && !!a.chunks?.length && <button onClick={() => setGrammar(!grammar)}>{grammar ? "查看意群" : "句法结构"}</button>}
-      {!grammar && a.parts?.map((part, i) => <section key={i}>
+      {!grammar && !!a.parts?.length && <section className="sense-list">
+        <h3>{a.kind === "passage" ? "分句阅读" : "意群拆解"}</h3>
+        {a.parts.map((part, i) => <div key={i}><div>
         {a.kind === "passage" ? <button className="term" onClick={() => explore(part.en)}>{part.en}</button> :
           part.en.split(/(\s+)/).map((w, j) => w.trim() ? <button className="term" key={j} onClick={() => explore(w.replace(/^[^\w]+|[^\w]+$/g, ""))}>{w}</button> : w)}
-        <Play text={part.en} /><p>{part.zh}</p>
-      </section>)}
+        </div><Play text={part.en} /><p>{part.zh}</p>
+      </div>)}</section>}
       {([a.expressions, a.words, a.examples] as const).map((group, i) => !!group?.length && <section key={i}>
         <h3>{["表达与搭配", "语境词义", "例句"][i]}</h3>
         {group.map((pair, j) => <div key={j}>

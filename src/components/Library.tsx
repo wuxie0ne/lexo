@@ -1,10 +1,10 @@
-import { Events } from "@wailsio/runtime";
+import { Events, Window as NativeWindow } from "@wailsio/runtime";
 import { useEffect, useRef, useState } from "react";
 import { shell } from "../api/lexo";
 import { Preferences } from "./Preferences";
 import { Familiarity, Study, type Term } from "./Study";
 
-interface Query { id: string; session: string; text: string; lookup: boolean }
+interface Query { pinned?: boolean; id: string; session: string; text: string; lookup: boolean }
 interface Entry { event: string; english: string; kind: string; source: string; result: string; created: number }
 interface LibraryData { records: Entry[]; terms: Term[] }
 
@@ -28,12 +28,65 @@ function useLibrary() {
   return { ...data, error, refresh };
 }
 
+function InsightGrip() {
+  const drag = useRef<{id: number; offsetX: number; offsetY: number; frame: number} | null>(null);
+  function move(e: React.PointerEvent<HTMLDivElement>) {
+    const state = drag.current;
+    if (!state || state.id !== e.pointerId) return;
+    const x = Math.round(e.screenX - state.offsetX);
+    const y = Math.round(e.screenY - state.offsetY);
+    cancelAnimationFrame(state.frame);
+    if (e.type === "pointerup") {
+      drag.current = null;
+      void NativeWindow.SetPosition(x, y);
+    } else {
+      state.frame = requestAnimationFrame(() => void NativeWindow.SetPosition(x, y));
+    }
+  }
+  return <div className="insight-grip" title="拖动窗口"
+    onPointerDown={e => {
+      if (e.button !== 0 || !e.isPrimary) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      drag.current = {id:e.pointerId, offsetX:e.screenX - window.screenX, offsetY:e.screenY - window.screenY, frame:0};
+    }}
+    onPointerMove={move} onPointerUp={move}
+    onLostPointerCapture={() => {
+      if (drag.current) cancelAnimationFrame(drag.current.frame);
+      drag.current = null;
+    }}>
+    <svg viewBox="0 0 16 16" aria-hidden="true">{[4,8,12].flatMap(x=>[6,10].map(y=>
+      <circle key={x+"-"+y} cx={x} cy={y} r="1.1"/>))}</svg>
+    翻译与解析
+  </div>;
+}
+
 export function Insight() {
   const { terms, refresh } = useLibrary();
   const [query, setQuery] = useState<Query>();
   const [answer, setAnswer] = useState("");
   const [failed, setFailed] = useState(false);
   const latest = useRef("");
+  const content = useRef<HTMLDivElement>(null);
+  const header = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!query || !content.current || !header.current) return;
+    const body = content.current, bar = header.current;
+    body.parentElement!.scrollTop = 0;
+    const resize = new ResizeObserver(() => {
+      const height = Math.ceil(body.getBoundingClientRect().height + bar.getBoundingClientRect().height);
+      void shell("ResizeInsight", query.id, height);
+    });
+    resize.observe(body);
+    resize.observe(bar);
+    return () => resize.disconnect();
+  }, [query?.id]);
+  async function pin() {
+    if (!query) return;
+    const pinned = !query.pinned;
+    if (await shell<boolean>("PinInsight", query.id, pinned)) {
+      setQuery(prev => prev?.id === query.id ? {...prev, pinned} : prev);
+    }
+  }
   async function load(q: Query) {
     latest.current = q.id;
     setQuery(q); setAnswer(""); setFailed(false);
@@ -52,27 +105,50 @@ export function Insight() {
       if (generation === id && q.id && q.id !== latest.current) void load(q);
     };
     const off = Events.On("insight:query", () => void refresh());
+    const closed = Events.On("insight:closed", () => {
+      generation++; latest.current = ""; setQuery(undefined); setAnswer(""); setFailed(false);
+    });
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") void shell("HideInsight"); };
+    window.addEventListener("keydown", escape);
     void refresh();
-    return () => { generation++; off(); };
+    return () => { generation++; off(); closed(); window.removeEventListener("keydown", escape); };
   }, []);
   return <main className="lexo-panel insight">
-    <button className="lexo-close" aria-label="关闭" onClick={() => void shell("HideInsight")}>×</button>
+    <header className="insight-title" ref={header}>
+      <InsightGrip />
+      <button className="insight-pin" aria-label="固定窗口" aria-pressed={!!query?.pinned}
+        title={query?.pinned ? "取消固定" : "固定窗口"} onClick={() => void pin()}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8M9 3v6l-4 4v2h14v-2l-4-4V3M12 15v6"/></svg>
+      </button>
+      <button aria-label="关闭" title="关闭" onClick={() => void shell("HideInsight")}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <div className="insight-scroll"><div className="insight-content" ref={content}>
     {query && !answer && <h2>{query.text}</h2>}
     {failed && query ? <button onClick={() => void load(query)}>查询失败，重试</button> : query && answer ?
       <Study key={query.id} event={query.lookup ? query.id : query.session} preview={!query.lookup}
         english={isChinese(query.text) ? answer : query.text}
         translation={isChinese(query.text) ? query.text : answer}
-        terms={terms} refresh={refresh} /> : <p>…</p>}
+        terms={terms} refresh={refresh} /> : <p role="status">正在翻译…</p>}
+    </div></div>
   </main>;
 }
 
 
 const tabs = { history: "历史", word: "词汇", expression: "表达", settings: "设置" };
+const icons = {
+  history: "M3 4v6h6 M3 10a9 9 0 1 1 2 8 M12 7v5l3 2",
+  word: "M12 6Q8 3 3 5v14q5-2 9 1 4-3 9-1V5q-5-2-9 1v14",
+  expression: "M5 4h14q2 0 2 2v10q0 2-2 2H9l-5 3v-3q-1 0-1-2V6q0-2 2-2 M7 9h10M7 13h6",
+  settings: "M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 0 0-4 0M13 17a2 2 0 1 0 4 0 2 2 0 0 0-4 0",
+};
 type Tab = keyof typeof tabs;
 
 export function Workspace() {
   const { terms, records, refresh, error } = useLibrary();
   const [tab, setTab] = useState<Tab>("history");
+  const [openedSettings, setOpenedSettings] = useState(false);
   const [filter, setFilter] = useState("");
   const [id, setId] = useState("");
   const [message, setMessage] = useState("");
@@ -80,9 +156,18 @@ export function Workspace() {
   const matches = (text: string) => text.toLowerCase().includes(filter.toLowerCase().trim());
   const history = records.filter(r => matches(r.source + " " + r.result));
   const list = terms.filter(t => t.kind === tab && matches(t.term));
+  const hasResults = (tab === "history" ? history : list).length > 0;
+  function emptyHint() {
+    if (hasResults) return "选择左侧内容";
+    if (filter.trim()) return "没有匹配的结果，请尝试其他关键词。";
+    if (tab === "word") return "暂无词汇。解析英文后，相关词汇会显示在这里。";
+    if (tab === "expression") return "暂无表达。解析英文后，相关表达会显示在这里。";
+    return "在设置中配置模型，完成查询或输出后，这里将显示你的语料。";
+  }
   const entry = tab === "history" ? history.find(r => r.event === id) : undefined;
   const item = list.find(t => t.term === id);
   function select(next: Tab, selected = "") {
+    if (next === "settings") setOpenedSettings(true);
     setTab(next); setId(selected); setFilter(""); setMessage("");
   }
   async function remove(event: string) {
@@ -92,11 +177,12 @@ export function Workspace() {
     } catch { setMessage("删除失败"); }
   }
   return <div className="workspace">
-    <nav><strong>Lexo</strong>
+    <nav>
       {(Object.keys(tabs) as Tab[]).map(t => <button key={t} aria-pressed={tab === t}
-        onClick={() => select(t)}>{tabs[t]}</button>)}
+        onClick={() => select(t)}><svg aria-hidden="true" viewBox="0 0 24 24"><path d={icons[t]}/></svg>{tabs[t]}</button>)}
     </nav>
-    {tab === "settings" ? <Preferences /> : <>
+    {openedSettings && <Preferences hidden={tab !== "settings"} />}
+    {tab !== "settings" && <>
       <aside>
         <input type="search" aria-label="搜索" placeholder="搜索" value={filter} onChange={e => setFilter(e.target.value)} />
         {tab === "history" ? history.map(r => <button key={r.event} aria-pressed={entry === r}
@@ -120,7 +206,7 @@ export function Workspace() {
           <h3>我的语境</h3>
           {records.filter(r => item.events.includes(r.event)).map(r =>
             <button className="context-row" key={r.event} onClick={() => select("history",r.event)}>{r.english}</button>)}
-        </> : <p>{records.length || terms.length ? "选择左侧内容" : "在设置中配置模型，完成查询或输出后，这里将显示你的语料。"}</p>}
+        </> : !error && <p role="status">{emptyHint()}</p>}
       </main>
     </>}
   </div>;
