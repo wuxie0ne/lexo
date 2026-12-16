@@ -24,6 +24,13 @@ import (
 // Wails needs the initial OS thread. Run the WebView exercise in its own
 // process so the parent can enforce a timeout even if the GUI loop stalls.
 func TestMain(m *testing.M) {
+	if os.Getenv("GITHUB_ACTIONS") == "true" && os.Getenv("LEXO_ISOLATE_DESKTOP") == "1" {
+		if err := runIsolatedDesktop(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if dir := os.Getenv("LEXO_GUIDE_FIXTURE_DIR"); dir != "" {
 		if err := runGuideFixture(dir); err != nil {
 			fmt.Fprintln(os.Stderr, err)

@@ -45,6 +45,7 @@ jobs:
       - name: Native editor and guide test
         env:
           LEXO_TEST_DESKTOP: '1'
+          LEXO_ISOLATE_DESKTOP: ${{ matrix.arch == 'arm64' && '1' || '0' }}
         run: go test -count=1 -v -timeout 2m -tags=production .
       - name: Windows services
         if: success() || failure()
