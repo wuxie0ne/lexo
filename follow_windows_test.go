@@ -10,11 +10,40 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/w32"
 	"github.com/wuxie0ne/english-learner/internal/store"
 	"golang.org/x/sys/windows"
 )
+
+// Windows 11 can deny SetForegroundWindow to the background CI agent.
+// On a disposable GitHub desktop, click only our own verified test field.
+func clickFixture(parent, field w32.HWND) {
+	w32.SetWindowPos(parent, w32.HWND_TOPMOST, 0, 0, 0, 0, w32.SWP_NOMOVE|w32.SWP_NOSIZE|w32.SWP_SHOWWINDOW)
+	x, y := w32.ClientToScreen(field, 15, 12)
+	if !w32.SetCursorPos(x, y) {
+		fmt.Println("CI cursor unavailable")
+		return
+	}
+	atX, atY, ok := w32.GetCursorPos()
+	if !ok || x != atX || y != atY {
+		return
+	}
+	point := uintptr(uint32(x)) | uintptr(uint32(y))<<32
+	win, _, _ := user32.NewProc("WindowFromPoint").Call(point)
+	if w32.HWND(win) != field {
+		fmt.Println("CI test field is obscured")
+		return
+	}
+	type mouseInput struct {
+		kind  uint32
+		mouse w32.MOUSEINPUT
+	}
+	events := [2]mouseInput{{mouse: w32.MOUSEINPUT{DwFlags: w32.MOUSEEVENTF_LEFTDOWN}}, {mouse: w32.MOUSEINPUT{DwFlags: w32.MOUSEEVENTF_LEFTUP}}}
+	n, _, _ := user32.NewProc("SendInput").Call(2, uintptr(unsafe.Pointer(&events[0])), unsafe.Sizeof(events[0]))
+	fmt.Println("CI test field mouse events", n)
+}
 
 // Requires an interactive Windows desktop. Exercise the actual cross-process
 // UI Automation provider with a known selection, without typing into user apps.
@@ -37,6 +66,9 @@ func TestWindowsEditCaret(t *testing.T) {
 		var m w32.MSG
 		// Hosted Windows may still be foregrounding the runner console at startup.
 		for attempt := 0; attempt < 20; attempt++ {
+			if (attempt == 2 || attempt == 12) && os.Getenv("GITHUB_ACTIONS") == "true" {
+				clickFixture(parent, field)
+			}
 			w32.SetForegroundWindow(parent)
 			w32.SetFocus(field)
 			w32.SendMessage(field, w32.EM_SETSEL, 12, 12)
@@ -49,6 +81,7 @@ func TestWindowsEditCaret(t *testing.T) {
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
+		w32.SendMessage(field, w32.EM_SETSEL, 12, 12)
 		fmt.Println("fixture foreground", windows.GetForegroundWindow() == windows.HWND(parent), "field focus", w32.GetFocus() == field)
 		for w32.GetMessage(&m, 0, 0, 0) > 0 {
 			w32.TranslateMessage(&m)
@@ -86,7 +119,7 @@ func TestWindowsEditCaret(t *testing.T) {
 		if left != "please confi" || right != "m date" {
 			continue
 		}
-		t.Log("UI Automation caret confirmed using", status)
+		t.Log("Caret confirmed using", status)
 		hints, err := db.Hints(left, right, "")
 		if err != nil || len(hints.Words) == 0 || hints.Words[0].Text != "confirm" {
 			t.Fatal("no confirm hint", err)
