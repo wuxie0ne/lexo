@@ -1,21 +1,20 @@
-// Command release builds portable ZIPs. Run it from the project root after pnpm build.
+// Command release builds a macOS DMG and Windows executables. Run it from the project root after pnpm build.
 package main
 
 import (
-	"archive/zip"
-	"bytes"
 	_ "embed"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+
+	"github.com/leaanthony/dmg/dmg"
 )
 
 const (
-	usage     = "usage: go run ./cmd/release [macos-arm64|windows-amd64]"
+	usage     = "usage: go run ./cmd/release [macos-arm64|windows-amd64|windows-arm64]"
 	outputDir = "release"
 	macIcon   = "assets/app.icns"
 	macBundle = "Lexo.app/Contents/"
@@ -32,6 +31,7 @@ var targets = []target{
 	// The internal Go linker ad-hoc signs darwin/arm64 executables.
 	{"macos-arm64", "darwin", "arm64", "lexo", "production,purego", "-linkmode=internal"},
 	{"windows-amd64", "windows", "amd64", "lexo.exe", "production", "-s -w -H windowsgui"},
+	{"windows-arm64", "windows", "arm64", "lexo.exe", "production", "-s -w -H windowsgui"},
 }
 
 func selectTargets(args []string) ([]target, error) {
@@ -57,8 +57,12 @@ func (t target) buildCommand(executable string) *exec.Cmd {
 	return cmd
 }
 
-func (t target) archivePath() string {
-	return filepath.Join(outputDir, "lexo-"+t.name+".zip")
+func (t target) outputPath() string {
+	ext := ".exe"
+	if t.goos == "darwin" {
+		ext = ".dmg"
+	}
+	return filepath.Join(outputDir, "lexo-"+t.name+ext)
 }
 
 func main() {
@@ -87,10 +91,10 @@ func run(args []string) error {
 		return err
 	}
 	for _, t := range selected {
-		if err := buildArchive(t); err != nil {
+		if err := buildRelease(t); err != nil {
 			return fmt.Errorf("%s: %w", t.name, err)
 		}
-		fmt.Println(t.archivePath())
+		fmt.Println(t.outputPath())
 	}
 	return nil
 }
@@ -106,7 +110,7 @@ func requireFile(path string) error {
 	return nil
 }
 
-func buildArchive(t target) (err error) {
+func buildRelease(t target) (err error) {
 	// Stage beside the destination so publishing doesn't cross filesystems.
 	stage, err := os.MkdirTemp(outputDir, "."+t.name+"-*")
 	if err != nil {
@@ -123,52 +127,71 @@ func buildArchive(t target) (err error) {
 		return fmt.Errorf("go build: %w", err)
 	}
 
-	archive, err := os.Create(filepath.Join(stage, "archive.zip"))
+	if t.goos == "windows" {
+		return os.Rename(executable, t.outputPath())
+	}
+	root := filepath.Join(stage, "volume")
+	if err := stageVolume(root, executable, macIcon); err != nil {
+		return err
+	}
+	dmg := filepath.Join(stage, "Lexo.dmg")
+	if err := packageDMG(root, dmg); err != nil {
+		return fmt.Errorf("package DMG: %w", err)
+	}
+	return os.Rename(dmg, t.outputPath())
+}
+
+func packageDMG(root, output string) error {
+	if runtime.GOOS == "darwin" {
+		cmd := exec.Command("bash", "cmd/release/dmg.sh", root, output)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		return cmd.Run()
+	}
+	if os.Getenv("MACOS_SIGN_IDENTITY") != "" || os.Getenv("MACOS_NOTARY_PROFILE") != "" {
+		return errors.New("Developer ID signing and notarization require the macOS release workflow")
+	}
+	fmt.Fprintln(os.Stderr, "Warning: ad-hoc signing only. Gatekeeper may block this unnotarized build.")
+	app := filepath.Join(root, "Lexo.app")
+	cmd := exec.Command("rcodesign", "sign", app)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("rcodesign sign (run mise install): %w", err)
+	}
+	return buildImage(app, output)
+}
+
+func buildImage(app, output string) error {
+	return dmg.Build(dmg.Options{
+		Backend:                dmg.BackendNative,
+		VolumeName:             "Lexo",
+		OutputPath:             output,
+		Files:                  map[string]string{"Lexo.app": app},
+		AddApplicationsSymlink: true,
+	})
+}
+
+func stageVolume(root, executable, icon string) error {
+	contents := filepath.Join(root, macBundle)
+	for _, dir := range []string{"MacOS", "Resources"} {
+		if err := os.MkdirAll(filepath.Join(contents, dir), 0755); err != nil {
+			return err
+		}
+	}
+	if err := os.WriteFile(filepath.Join(contents, "Info.plist"), infoPlist, 0644); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(icon)
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(writeZIP(archive, t, executable, macIcon), archive.Close()); err != nil {
-		return fmt.Errorf("write ZIP: %w", err)
-	}
-	return os.Rename(archive.Name(), t.archivePath())
-}
-
-func writeZIP(w io.Writer, t target, executable, icon string) error {
-	zw := zip.NewWriter(w)
-	if t.goos == "darwin" {
-		if err := addZIPEntry(zw, macBundle+"Info.plist", 0o644, bytes.NewReader(infoPlist)); err != nil {
-			return err
-		}
-		if err := addZIPFile(zw, macBundle+"MacOS/"+t.executable, 0o755, executable); err != nil {
-			return err
-		}
-		if err := addZIPFile(zw, macBundle+"Resources/app.icns", 0o644, icon); err != nil {
-			return err
-		}
-	} else if err := addZIPFile(zw, t.executable, 0o755, executable); err != nil {
+	if err := os.WriteFile(filepath.Join(contents, "Resources", "app.icns"), data, 0644); err != nil {
 		return err
 	}
-	return zw.Close()
-}
-
-func addZIPFile(zw *zip.Writer, name string, mode fs.FileMode, source string) error {
-	f, err := os.Open(source)
-	if err != nil {
+	if err := os.Chmod(executable, 0755); err != nil {
 		return err
 	}
-	defer f.Close()
-	return addZIPEntry(zw, name, mode, f)
-}
-
-func addZIPEntry(zw *zip.Writer, name string, mode fs.FileMode, src io.Reader) error {
-	header := &zip.FileHeader{Name: name, Method: zip.Deflate}
-	header.SetMode(mode)
-	entry, err := zw.CreateHeader(header)
-	if err == nil {
-		_, err = io.Copy(entry, src)
+	if err := os.Rename(executable, filepath.Join(contents, "MacOS", "lexo")); err != nil {
+		return err
 	}
-	if err != nil {
-		return fmt.Errorf("archive %q: %w", name, err)
-	}
-	return nil
+	return os.Symlink("/Applications", filepath.Join(root, "Applications"))
 }

@@ -1,12 +1,7 @@
 package main
 
 import (
-	"archive/zip"
-	"bytes"
 	"encoding/xml"
-	"errors"
-	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,11 +13,11 @@ func TestSelectTargets(t *testing.T) {
 	for _, tt := range []struct {
 		args, want []string
 	}{
-		{nil, []string{"macos-arm64", "windows-amd64"}},
+		{nil, []string{"macos-arm64", "windows-amd64", "windows-arm64"}},
 		{[]string{"macos-arm64"}, []string{"macos-arm64"}},
 		{[]string{"windows-amd64"}, []string{"windows-amd64"}},
 		{[]string{"macos-amd64"}, nil},
-		{[]string{"windows-arm64"}, nil},
+		{[]string{"windows-arm64"}, []string{"windows-arm64"}},
 		{[]string{"linux-amd64"}, nil},
 		{[]string{"macos-arm64", "windows-amd64"}, nil},
 	} {
@@ -52,10 +47,11 @@ func TestBuildCommand(t *testing.T) {
 	t.Setenv("CGO_ENABLED", "1")
 
 	for _, tt := range []struct {
-		name, goos, goarch, tags, ldflags string
+		name, goos, goarch, tags, ldflags, ext string
 	}{
-		{"macos-arm64", "darwin", "arm64", "production,purego", "-linkmode=internal"},
-		{"windows-amd64", "windows", "amd64", "production", "-s -w -H windowsgui"},
+		{"macos-arm64", "darwin", "arm64", "production,purego", "-linkmode=internal", ".dmg"},
+		{"windows-amd64", "windows", "amd64", "production", "-s -w -H windowsgui", ".exe"},
+		{"windows-arm64", "windows", "arm64", "production", "-s -w -H windowsgui", ".exe"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			selected, err := selectTargets([]string{tt.name})
@@ -74,79 +70,63 @@ func TestBuildCommand(t *testing.T) {
 					t.Errorf("build env missing %q", want)
 				}
 			}
-			if path := filepath.ToSlash(target.archivePath()); path != "release/lexo-"+tt.name+".zip" {
-				t.Errorf("archive path = %q", path)
+			if path := filepath.ToSlash(target.outputPath()); path != "release/lexo-"+tt.name+tt.ext {
+				t.Errorf("output path = %q", path)
 			}
 		})
 	}
 }
 
-func TestWriteZIP(t *testing.T) {
-	type entry struct {
-		mode fs.FileMode
-		data string
+func TestStageVolume(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "volume")
+	exe, icon := filepath.Join(dir, "binary"), filepath.Join(dir, "icon")
+	for path, data := range map[string]string{exe: "binary", icon: "icon"} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	for _, tt := range []struct {
-		name string
-		want map[string]entry
-	}{
-		{"macos-arm64", map[string]entry{
-			"Lexo.app/Contents/Info.plist":         {0o644, string(infoPlist)},
-			"Lexo.app/Contents/MacOS/lexo":         {0o755, "executable"},
-			"Lexo.app/Contents/Resources/app.icns": {0o644, "icon"},
-		}},
-		{"windows-amd64", map[string]entry{
-			"lexo.exe": {0o755, "executable"},
-		}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			selected, err := selectTargets([]string{tt.name})
-			if err != nil {
-				t.Fatal(err)
+	if err := stageVolume(root, exe, icon); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{"Info.plist": string(infoPlist), "MacOS/lexo": "binary", "Resources/app.icns": "icon"} {
+		file := filepath.Join(root, "Lexo.app", "Contents", path)
+		data, err := os.ReadFile(file)
+		if err != nil || string(data) != want {
+			t.Fatalf("unexpected %s: %v", file, err)
+		}
+		if path == "MacOS/lexo" {
+			info, err := os.Stat(file)
+			if err != nil || info.Mode().Perm() != 0755 {
+				t.Fatal("expected executable mode 0755")
 			}
-			dir := t.TempDir()
-			exe, icon := filepath.Join(dir, "binary"), filepath.Join(dir, "icon")
-			// ZIP modes must be set independently of the host's source modes.
-			if err := os.WriteFile(exe, []byte("executable"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(icon, []byte("icon"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			var data bytes.Buffer
-			if err := writeZIP(&data, selected[0], exe, icon); err != nil {
-				t.Fatal(err)
-			}
-			zr, err := zip.NewReader(bytes.NewReader(data.Bytes()), int64(data.Len()))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for name, want := range tt.want {
-				content, err := fs.ReadFile(zr, name)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if string(content) != want.data {
-					t.Errorf("entry %q has unexpected contents", name)
-				}
-			}
-			if len(zr.File) != len(tt.want) {
-				t.Errorf("got %d entries, want %d", len(zr.File), len(tt.want))
-			}
-			for _, f := range zr.File {
-				if want, ok := tt.want[f.Name]; !ok {
-					t.Errorf("unexpected ZIP entry %q", f.Name)
-				} else if got := f.Mode(); got != want.mode {
-					t.Errorf("mode for %q = %v, want %v", f.Name, got, want.mode)
-				}
-			}
-		})
+		}
+	}
+	if dest, err := os.Readlink(filepath.Join(root, "Applications")); err != nil || dest != "/Applications" {
+		t.Fatalf("Applications link = %q, %v", dest, err)
 	}
 }
 
-func TestWriteZIPMissingExecutable(t *testing.T) {
-	if err := writeZIP(io.Discard, targets[1], filepath.Join(t.TempDir(), "missing"), ""); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("writeZIP error = %v, want missing file error", err)
+func TestBuildImageWithoutHdiutil(t *testing.T) {
+	dir := t.TempDir()
+	app := filepath.Join(dir, "Lexo.app")
+	if err := os.Mkdir(app, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(app, "sample"), []byte("sample"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(dir, "Lexo.dmg")
+	t.Setenv("PATH", "")
+	if err := buildImage(app, output); err != nil {
+		t.Fatal(err)
+	}
+	image, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(image) < 512 || string(image[len(image)-512:len(image)-508]) != "koly" {
+		t.Fatal("missing UDIF trailer")
 	}
 }
 

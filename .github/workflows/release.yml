@@ -1,4 +1,4 @@
-name: Portable Release (macOS ARM64 & Windows AMD64)
+name: Release (macOS ARM64 & Windows AMD64)
 
 on:
   push:
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   portable:
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
 
     steps:
       - name: Checkout repository
@@ -30,24 +30,48 @@ jobs:
           mise run check
           mise run test
 
-      - name: Build portable ZIPs
+      - name: Import Developer ID certificate
+        if: vars.MACOS_SIGN_IDENTITY != ''
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          p12-password: ${{ secrets.MACOS_CERT_PASSWORD }}
+
+      - name: Configure notarization
+        if: vars.MACOS_SIGN_IDENTITY != ''
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          xcrun notarytool store-credentials lexo-ci --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD"
+          echo "MACOS_NOTARY_PROFILE=lexo-ci" >> "$GITHUB_ENV"
+
+      - name: Build DMG and EXE
+        env:
+          MACOS_SIGN_IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
         run: mise run release
 
-      - name: Upload portable archives
-        uses: actions/upload-artifact@v4
+      - name: Upload macOS DMG
+        uses: actions/upload-artifact@v7
         with:
-          name: lexo-portable
-          path: |
-            release/lexo-macos-arm64.zip
-            release/lexo-windows-amd64.zip
+          path: release/lexo-macos-arm64.dmg
+          archive: false
           if-no-files-found: error
 
-      - name: Attach ZIPs to GitHub prerelease
+      - name: Upload Windows EXE
+        uses: actions/upload-artifact@v7
+        with:
+          path: release/lexo-windows-amd64.exe
+          archive: false
+          if-no-files-found: error
+
+      - name: Attach DMG and EXE to GitHub prerelease
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           prerelease: true
           fail_on_unmatched_files: true
           files: |
-            release/lexo-macos-arm64.zip
-            release/lexo-windows-amd64.zip
+            release/lexo-macos-arm64.dmg
+            release/lexo-windows-amd64.exe

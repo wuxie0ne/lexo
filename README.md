@@ -4,20 +4,56 @@
 
 ## 运行
 
-解压 `release/lexo-windows-amd64.zip` 后运行 `lexo.exe`（需要 WebView2），或解压 `release/lexo-macos-arm64.zip` 打开 `Lexo.app`（Apple Silicon，未签名/公证）。关闭 Workspace 后应用留在托盘，选择「退出 Lexo」才会退出。
+- Windows x64 使用 `lexo-windows-amd64.exe`，Windows 11 ARM64 使用 `lexo-windows-arm64.exe`，均需 WebView2。两个版本共用模型与历史，ARM64 的 Python 环境独立放在 `Lexo/offline-v1/arm64`。
+- macOS（Apple Silicon）：打开 `lexo-macos-arm64.dmg`，将 Lexo.app 拖到「应用程序」，推出磁盘映像，再从「应用程序」启动。
 
-在 Workspace → 设置中填写 OpenAI 兼容 API 根地址（例如 `http://localhost:1234/v1`）、默认模型和可选密钥，测试连接后保存。测试向默认模型发送 ping，不证明模型能生成合法的解析结构。两个任务可以分别覆盖模型名。改地址会清空密钥，远程端点请用 HTTPS。
+未公证版本可能被 macOS 拦截。如果仅提示无法验证开发者，确认来源可信后，可在尝试打开后前往「系统设置 → 隐私与安全性」选择「仍要打开」。如果提示「已损坏」或包含恶意软件，请停止安装，从可信发布页重新下载，仍有问题请反馈版本和完整提示。请勿关闭 Gatekeeper 或移除隔离属性。详见 [Apple 安全打开 App 指南](https://support.apple.com/zh-cn/102445)。
+
+关闭 Workspace 后应用留在托盘，选择「退出 Lexo」才会退出。
+
+Windows 托盘使用固定 GUID。建议将 EXE 放在固定目录，升级时退出后原名覆盖。[Windows 会将图标标识和程序路径关联](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ns-shellapi-notifyicondataw#troubleshooting)，改名或换目录可能重置托盘显示偏好。如果托盘里找不到图标，先检查任务栏的隐藏图标区域，再双击同一个 EXE 唤回 Workspace 并重新注册图标。左键打开 Workspace，右键显示菜单。任务栏设置可能仍保留旧版本的历史记录。
+
+Windows 在同一用户的同一登录会话中只保留一个实例。重复运行新版（包括改名或放在不同目录的副本）会唤回已运行的 Workspace。升级时请先从各个旧版托盘菜单选择「退出 Lexo」，再启动新版。如果新版提示检测到旧版，退出旧版后点「重试」。旧版程序自身无法阻止重复启动，建议将旧快捷方式和开机启动项改指向新版。
+
+不填密钥也可以使用本地查词、拼写提示、历史联想和系统朗读。内置词典来自 [ECDICT](https://github.com/skywind3000/ECDICT) 与 [CMUdict](https://github.com/cmusphinx/cmudict) 的精选数据，授权文本见设置和 internal/assist。可用包内 pack.py 从原始 CSV 与 cmudict.dict 重新生成词库。
+
+整句翻译可在设置中填写微软 Azure 中国区翻译密钥和资源区域，或配置 OpenAI 兼容地址、模型与可选密钥。前者优先处理中译英及英译中，英文润色和深入解析使用兼容模型。测试连接优先测试 Azure 翻译。也可选用[手动管理的外部本机服务](offline/README.md)。
+
+### 内置离线翻译与朗读
+
+打开「设置 → 内置离线服务 → 安装离线服务」，无需预装 Python。首次安装下载独立 Python 3.11 环境、推理依赖以及约 356 MiB 的量化模型（Xenova OPUS-MT 中英双向、Kokoro ONNX 美式英语）。取消后可重试，已通过校验的模型会复用。数据位于用户配置目录的 Lexo/offline-v1，独立于历史数据库。
+
+安装失败时，设置页会显示失败步骤和错误摘要。点击「打开上次安装错误日志」查看详情，按钮下方会显示可复制的文件路径。最近一次失败报告保存在 `Lexo/offline-v1/install-error.txt`，包含自检异常堆栈或安装程序的错误输出。日常翻译与朗读内容不会写入该文件。分享前请检查本机路径等个人信息。
+
+安装时逐个下载文件。Lexo 下载 uv 安装包和模型时会显示当前文件的合计速度。下载源支持 HTTP Range 时，取消或断网后重新安装可从断点继续，8 MiB 及以上的文件同时下载 4 段。自动和仅镜像模式会让多个镜像同时下载同一文件的不同分段。线路失败或明显落后时，其他可用线路会从已写入的位置接手。若下载源不支持分段，将单连接从头下载。所有文件在使用前均校验 SHA-256。Python 和依赖包由 uv 管理。
+
+「安装下载源」默认优先使用大陆镜像，单个下载或安装步骤失败后再尝试官方源。选「仅使用镜像」可禁用回退，选「仅使用官方源」可跳过镜像。选项自动记住，仅用于内置服务的安装和修复，不影响日常推理、外部服务或已校验的文件。
+
+| 资源 | 镜像路径 |
+| --- | --- |
+| uv 安装包 | 南京大学、清华大学、中国科学技术大学、阿里云 |
+| Python 依赖 | [南京大学 PyPI](https://mirror.nju.edu.cn/pypi/web/simple) |
+| Python 3.11 | [南京大学 python-build-standalone](https://mirror.nju.edu.cn/github-release/astral-sh/python-build-standalone/) |
+| OPUS-MT 翻译 | ModelScope 的两个接口，自动模式还使用 HF Mirror（可能跳转至 Hugging Face） |
+| Kokoro 与音色 | gh-proxy.com、gh-proxy.org、hk.gh-proxy.com 和 cdn.gh-proxy.com，均为第三方转发线路，可能共享上游 |
+
+镜像与官方源共用文件校验值。镜像可能重定向至对象存储或 CDN，“仅使用镜像”限制的是下载源选择，不保证网络流量的地理位置。
+
+自检完成后点击「同时选用内置翻译和朗读」并保存，或者分别选择翻译来源和语音服务。切换到外部服务时保留原配置。内置服务按需启动，使用进程管道，不监听网络端口。中译英用 Enter，纯英文按 Enter 原样展示，英译中用 Ctrl/Cmd+Enter。内置服务失败不会自动转发给外部服务。主动点击深入解析仍使用配置的外部模型。
 
 数据位于系统用户配置目录的 `Lexo/lexo.db`。包括最近输入、语料、学习状态及**未加密的密钥**。浏览最近输入不会发起模型请求。主动生成、查询或深入解析时会向所配置的服务发送相应文本及必要语境。
 
 ## 使用
 
 - 默认 `Ctrl+Shift+L`（macOS `Cmd+Shift+L`）或托盘 Input 打开。快捷键可改，例如 `CmdOrCtrl+Shift+J`。冲突时保留原绑定。
-- 输入中英文，Enter 生成英文；上下选，Tab 查看选中英文，再按 Enter 尝试插回原应用，不提交。Shift+Enter 换行。Ctrl+Enter（也支持 Cmd+Enter）双向查询。Esc 关闭当前浮窗。解析窗默认在右下角打开，可拖动标题栏。离开输入和解析浮窗后自动收起，点击图钉可保持显示，关闭后取消固定。
-- 跨应用插入需要原目标可识别。Windows 发送 Unicode 文本，macOS 使用辅助功能接口写入选中范围，需要在系统设置允许辅助功能且目标支持。多行、控制字符、目标不可确认时请在 Input 全选复制，手动粘贴。Lexo 不读取剪贴板；手动复制不计为已交付。
-- 每次唤起从空白开始。空白时显示最近 20 条；输入后本地过滤。上下回填，越过首项恢复筛选词。关闭时保留最终编辑文本，成功输出另存一条。最近输入与长期历史分别管理。
-- Insight 先显示翻译，再显示语境义、拼读、意群或段落。点击词、表达或句子继续探索，返回保留上层阅读位置。句法结构按需切换。播放默认使用系统离线语音，也可在设置中选择小米 MiMo v2.5 TTS。勾选循环后开始播放，停止或切换可中断。
-- Workspace → 历史可搜索、查看解析及删除真实记录。只有完成的查询和交付才进入历史，快速输出不自动请求深度分析。解析后的词汇与表达关联原句；从词汇或表达可反查语境。
+- Enter 生成一条英文并固定到独立浮窗，恢复原应用焦点。手动照打或点「复制」，Lexo 不主动写入原应用。拖动浮窗标题调整位置，点击单词查询。Shift+Enter 换行，Ctrl/Cmd+Enter 查询，Esc 关闭输入框。
+- 输入时就地显示本地词条，可用中文反查。查询优先使用本地精确词条，缺失时使用配置的翻译服务。点「查看解析」才向解析模型请求深入分析。
+- 设置 → 本地联想默认跟随全部受支持的应用。已有非空允许名单继续使用「仅指定应用」，也可选「关闭联想」。排除正则优先于允许名单。Windows 匹配进程文件名，macOS 匹配 Bundle ID，按 Go 正则语法，不区分大小写，留空不排除。示例 `^(KeePassXC\.exe|1Password\.exe|com\.1password\..+)$`。浏览器按整个进程匹配，无法区分网站。建议排除处理敏感信息的程序。macOS 需辅助功能权限。托盘可以暂停或恢复。
+- 英文输入时，输入框和联想窗最多展示三个不重复的候选词。完整匹配的单词排在首位，继续输入时仍会更新补全和拼写建议。
+- 如果看不到联想窗，打开「设置 → 本地联想 → 测试联想」。右下角会短暂展示拼写示例。30 秒内切换到记事本或文本编辑，输入 `confim`，再回到设置查看渲染和外部编辑框检测结果。测试无需历史记录，诊断状态不包含输入内容。
+- 每约 85 ms 通过 Windows UI Automation TextPattern2、TextPattern 或 macOS AX 获取允许应用中普通编辑框光标左侧最多 96、右侧最多 64 个文本单位。Windows 上的 Chrome 富文本框（Group）和文档（Document）还需明确报告可编辑。对于没有可用光标接口的标准 Windows EDIT，验证焦点、进程与非密码状态后，从当前行开头临时读取到光标后最多 64 个单位（受 EM_GETLINE 的 65535 单位上限约束），仅将光标左 96、右 64 范围内的内容交给联想逻辑。仅本地临时匹配，不记录按键、保存外部文本或自动发给模型。敏感控件依赖应用准确标注。无法识别的编辑器保留静态目标句。蓝色表示当前拼写，橙色提示可能的遗漏或颠倒，绿色标出已匹配词。停顿后显示可用的音标、部分常用词分段和释义。
+- 最近输入保存最后草稿，最多 20 项。完成翻译会以「翻译」类型写入历史，查询另记，旧「输出」保留。启动时为已有历史生成本地 FTS5 句子索引，删除记录时同步移除。
+- 朗读按钮再次点击即可停止。可选系统离线语音、微软中国区（独立语音密钥，默认 en-US-JennyNeural，区域及音色需资源支持）、MiMo 或另装 Kokoro 本机服务。使用云语音时会向所选服务发送朗读内容。
 - 词汇出现不等于不认识。主动查询同一已索引表达或单词至少两次可以收到建议；点击「加入学习」或主动设置熟悉度才进入个人学习项。选择「已掌握」后不再建议。「未加入」取消学习状态。删除历史不会删除其他语境或用户独立选择的学习项。
 
 ## 语音与缓存
@@ -28,21 +64,44 @@
 
 ## 开发与非图形检查
 
-`mise install`、`mise exec -- pnpm install --frozen-lockfile`。目标平台 `mise run dev`。仅查看固定前端候选可运行 `pnpm dev`，打开 `http://localhost:1420/?window=input`。该浏览器预览只使用内存，不连接模型、操作系统或数据库。
+`mise install`、`mise exec -- pnpm install --frozen-lockfile`。目标平台 `mise run dev`。仅查看输入预览可运行 `pnpm dev`，打开 `http://localhost:1420/?window=input`。该浏览器预览只使用内存，不连接模型、操作系统或数据库。
 
 - `mise run check`：TypeScript 和可移植 Go vet。
-- `mise run test`：组件与 Go 单测。`pnpm test src/components/Desktop.test.tsx` 使用固定 Original、First、Second，检查 Ctrl+Enter、Tab、关闭、重开及事件监听清理，不验证原生焦点。
-- `mise run release`：交叉构建两个 ZIP。已检查 ZIP 完整性、Windows PE AMD64、macOS Mach-O ARM64、包名与可执行权限；不是启动验收。
+- `mise run test`：组件与 Go 单测。`pnpm test src/components/Desktop.test.tsx` 检查生成、查询、关闭、重开及事件监听清理，不验证原生焦点。
+- `mise run build` 或 `mise run release` 在 Linux 或 macOS 上生成 macOS ARM64、Windows x64 和 Windows ARM64 三个本地构建。追加 `macos-arm64`、`windows-amd64` 或 `windows-arm64` 可单独构建。
+
+### Windows 桌面联想测试
+
+在已登录的 Windows 桌面上执行 `pnpm build`，再用 PowerShell 运行以下命令。测试会创建独立的临时数据库、原生编辑框和 WebView2 悬浮窗。运行时请保持测试窗口处于前台。
+
+```powershell
+$env:LEXO_TEST_DESKTOP = '1'
+try {
+    go test -count=1 -v -timeout 2m -tags=production .
+} finally {
+    Remove-Item Env:LEXO_TEST_DESKTOP
+}
+```
+
+测试分支 `test/lexo-windows-desktop` 的工作流在 Windows 11 ARM64 和 Windows Server 2025 x64 上分别执行上述检查。原生编辑框中光标位于 `please confi|m date` 的竖线处。长行测试会在示例前加上 200 个字符。测试检查两侧文本、词典纠错、悬浮窗可见性、漏字标记和前台焦点。
+
+### macOS 签名与公证
+
+Linux 首次构建请运行 `mise install` 安装 rcodesign。Linux 使用 rcodesign 临时签名，通过 Go 生成 HFS+ 磁盘映像，无需 hdiutil。macOS 默认使用 codesign 临时签名和 hdiutil 打包校验。公开分发建议使用 [Developer ID 签名和 Apple 公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)。
+
+- macOS 本地构建时，设置环境变量 `MACOS_SIGN_IDENTITY` 为钥匙串中的 Developer ID Application 证书名称，`MACOS_NOTARY_PROFILE` 为通过 `xcrun notarytool store-credentials` 保存的凭据名称。
+- GitHub Actions 中设置仓库变量 `MACOS_SIGN_IDENTITY` 启用公证，并配置 Secrets `MACOS_CERT_P12_BASE64`（含私钥的 P12 文件的 Base64）、`MACOS_CERT_PASSWORD`、`APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_PASSWORD`（App 专用密码）。
+- 启用后会签名应用和 DMG，提交公证，将公证票据附加到 DMG 并验证。失败时停止发布。
 
 ## 收尾手动验收（未执行）
 
 | 项目 | Windows AMD64 | macOS ARM64 |
 | --- | --- | --- |
-| 解压启动、托盘、独立三窗口与退出 | 待测 | 待测 |
+| 安装启动、托盘、独立三窗口与退出 | 待测 | 待测 |
 | 深浅色、长文本、缩放、多屏锚点、Insight 不抢焦点 | 待测 | 待测 |
 | 快捷键重绑、冲突回退、真实中文组词确认 | 待测 | 待测 |
-| 编辑器、浏览器、终端只插入不发送，剪贴板保持 | 待测 | 待测 |
+| 编辑器、浏览器和终端的跟随兼容性及无自动写入 | 待测 | 待测 |
 | 失焦、目标关闭、多行、权限不足时降级 | 待测 | 待测 |
-| 断网朗读单词、意群、全文，切换音色、重复和停止 | 待测 | 待测 |
+| 断网朗读单词、意群、全文，切换音色和停止 | 待测 | 待测 |
 | 中英混排、路径、否定约束的真实模型质量 | 待测 | 待测 |
-| 中断恢复、查询、交付、重启搜索、语境与学习确认 | 待测 | 待测 |
+| 中断恢复、查询、固定译文、重启搜索、语境与学习确认 | 待测 | 待测 |

@@ -1,4 +1,5 @@
 [tools]
+"github:indygreg/apple-platform-rs" = { version = "apple-codesign-0.29.0", os = ["linux"] }
 node = "lts"
 pnpm = "latest"
 go = "1.27"
@@ -13,12 +14,12 @@ depends = ["build:frontend"]
 run = "go run ."
 
 [tasks.release]
-description = "Build portable macOS ARM64 and Windows AMD64 ZIPs (optionally pass one target)"
+description = "Build macOS ARM64 DMG and Windows AMD64/ARM64 EXEs (optionally pass one target)"
 depends = ["build:frontend"]
 run = "go run ./cmd/release"
 
 [tasks.build]
-description = "Build both portable release ZIPs"
+description = "Build all release files on Linux or macOS"
 depends = ["release"]
 
 [tasks.check]
