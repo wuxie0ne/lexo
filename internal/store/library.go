@@ -108,7 +108,7 @@ func (s *Store) Delete(event string) error {
 		return err
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"terms", "analyses", "records"} {
+	for _, table := range []string{"terms", "analyses", "lines", "records"} {
 		if _, err := tx.Exec("DELETE FROM "+table+" WHERE event=?", event); err != nil {
 			return err
 		}
