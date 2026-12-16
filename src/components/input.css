@@ -91,3 +91,4 @@ html:has(.lexo-native), body:has(.lexo-native) {
 @media (prefers-reduced-motion: reduce) {
   .lexo-input li { transition: none; }
 }
+.local-word{font-size:14px;line-height:1.55;padding:5px 14px;cursor:pointer;overflow-wrap:anywhere}.local-word:hover{background:#5493ed22}

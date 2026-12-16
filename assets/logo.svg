@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Lexo</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.78" y2="1">
+      <stop stop-color="#403682"/>
+      <stop offset=".56" stop-color="#242256"/>
+      <stop offset="1" stop-color="#121530"/>
+    </linearGradient>
+    <linearGradient id="letter" x2=".5" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#dbdfff"/>
+    </linearGradient>
+    <linearGradient id="quote" x2=".3" y2="1">
+      <stop stop-color="#85ffdc"/>
+      <stop offset="1" stop-color="#27d4bc"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#tile)" d="M256 8C360 8 414 8 458 52S504 152 504 256 502 416 458 460 360 504 256 504 98 504 54 460 8 360 8 256 10 96 54 52 152 8 256 8Z"/>
+  <g id="mark">
+    <path fill="url(#letter)" d="M112 156a42 42 0 0 1 84 0v139q0 10 10 10h155a40 40 0 0 1 0 80H245l-63 47q-13 9-13-7v-43q-57-13-57-78Z"/>
+    <path fill="url(#quote)" d="M277 111h89a41 41 0 0 1 41 41v42a41 41 0 0 1-41 41h-45l-50 37q-11 8-11-6v-35q-24-11-24-37v-42a41 41 0 0 1 41-41Z"/>
+  </g>
+</svg>

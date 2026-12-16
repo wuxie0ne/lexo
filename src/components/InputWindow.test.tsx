@@ -6,8 +6,7 @@ import { InputWindow } from "./InputWindow";
 function setup() {
   const api = {
     recent: ["Check code", "recheck", "检查\n文件"],
-    generate: vi.fn(async (_text: string) => ["First", "Second"]),
-    insert: vi.fn(async (_text: string) => {}),
+    generate: vi.fn(async (_text: string) => "First"),
     inspect: vi.fn(), close: vi.fn(),
   };
   render(<InputWindow {...api} />);
@@ -67,25 +66,17 @@ it("preserves native multiline navigation, Shift+Enter and IME confirmation", ()
   expect(close).not.toHaveBeenCalled();
 });
 
-it("queries the original and inspects the selected candidate without replacing the draft", async () => {
-  const { edit, input, key, generate, inspect, insert, close } = setup();
+it("queries the original then presents one result without a second Enter",async()=>{
+  const {edit,input,key,inspect,close}=setup();
   edit("中文");
-  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+  fireEvent.keyDown(input,{key:"Enter",ctrlKey:true});
   expect(inspect).toHaveBeenCalledWith("中文");
-  expect(generate).not.toHaveBeenCalled();
-  key("Enter");
-  expect(await screen.findByRole("option", { selected: true })).toHaveTextContent("First");
-  key("ArrowDown"); key("Tab");
-  expect(inspect).toHaveBeenLastCalledWith("Second", true);
-  expect(input).toHaveValue("中文");
-  key("Enter"); key("Enter");
-  await act(async () => {});
-  expect(insert).toHaveBeenCalledExactlyOnceWith("Second");
-  expect(close).toHaveBeenCalledWith("中文", "Second");
+  await act(async()=>{key("Enter");key("Enter")});
+  expect(close).toHaveBeenCalledExactlyOnceWith("中文","First");
 });
 
 it("ignores early confirmation and late responses after editing or dismissal", async () => {
-  const { edit, key, input, generate, insert } = setup();
+  const { edit, key, input, generate, close } = setup();
   for (const cancel of [() => edit("改写"), () => key("Escape")]) {
     edit("原文");
     key("Enter"); key("Enter");
@@ -95,28 +86,17 @@ it("ignores early confirmation and late responses after editing or dismissal", a
   }
   expect(input).toHaveValue("");
   expect(generate).toHaveBeenCalledTimes(2);
-  expect(insert).not.toHaveBeenCalled();
-});
-
-it("returns undelivered text to the editor for native copy", async () => {
-  const { edit, input, key, insert, close } = setup();
-  insert.mockRejectedValueOnce(new Error());
-  edit("原文"); key("Enter");
-  await screen.findByText("First");
-  key("Enter");
-  await screen.findByRole("alert");
-  expect(input).toHaveValue("First");
-  expect(close).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledExactlyOnceWith("原文");
 });
 
 it("keeps the original on failure and lets the user retry", async () => {
-  const { edit, input, generate, key } = setup();
+  const { edit, input, generate, key,close } = setup();
   generate.mockRejectedValueOnce(new Error());
   edit("原文"); key("Enter");
   await screen.findByRole("alert");
   expect(input).toHaveValue("原文");
   key("Enter");
-  await screen.findByText("First");
+  await act(async()=>{});expect(close).toHaveBeenCalledWith("原文","First");
   expect(screen.queryByRole("alert")).toBeNull();
 });
 

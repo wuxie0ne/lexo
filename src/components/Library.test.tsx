@@ -43,11 +43,11 @@ it("retains plain text, retries failed analysis and plays the selected group", a
   await screen.findByText("解析失败，重试");
   expect(screen.getByText("检查它。")).toBeVisible();
   fireEvent.click(screen.getByText("解析失败，重试"));
-  fireEvent.click(screen.getByRole("checkbox"));
-  fireEvent.click(await screen.findByLabelText("朗读 Check it"));
-  expect(api).toHaveBeenLastCalledWith("Speak", "Check it", true);
-  fireEvent.click(screen.getByText("停止"));
-  expect(api).toHaveBeenLastCalledWith("StopSpeech");
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  const play=await screen.findByLabelText("朗读 Check it");
+  await act(async()=>fireEvent.click(play));
+  expect(api).toHaveBeenLastCalledWith("Speak", "Check it", false);
+  expect(screen.queryByText("停止")).toBeNull();
 });
 
 it("searches and navigates both ways without auto-enrolment, then learns and deletes a record", async () => {
@@ -138,4 +138,77 @@ it("previews MiMo with its own key and saves without configuring translation", a
   expect(api).toHaveBeenCalledWith("PreviewVoice",expect.objectContaining({ttsProvider:"mimo",ttsVoice:"Chloe",ttsKey:"fake",key:""}));
   await act(async()=>fireEvent.click(screen.getByText("保存设置")));
   expect(api).toHaveBeenCalledWith("SaveSettings",expect.objectContaining({ttsKey:"fake",key:""}));
+});
+
+it("selects both built-in providers and saves a regex without clearing external credentials",async()=>{
+ api.mockImplementation(async name=>{
+  if(name==="Library")return {records:[],terms:[]};
+  if(name==="Settings")return {rate:1,voice:"",azureKey:"keep"};
+  if(name==="OfflineStatus")return {Installed:true,Busy:false,Message:""};
+ });
+ render(<Workspace/>);
+ fireEvent.click(screen.getByText("设置"));
+ fireEvent.click(await screen.findByText("同时选用内置翻译和朗读"));
+ expect(screen.getByLabelText("跟随范围")).toHaveValue("all");
+ const pattern=String.raw`^mail\.exe$`;
+ fireEvent.change(screen.getByLabelText(/排除应用/),{target:{value:pattern}});
+ await act(async()=>fireEvent.click(screen.getByText("保存设置")));
+ expect(api).toHaveBeenCalledWith("SaveSettings",expect.objectContaining({builtinTranslation:true,ttsProvider:"builtin",followExclude:pattern,azureKey:"keep"}));
+});
+
+it("installs on demand and lets the user cancel a running download", async()=>{
+  let busy=false;
+  api.mockImplementation(async method=>{
+    if(method==="Library")return {records:[],terms:[]};
+    if(method==="Settings")return {rate:1,followMode:"list",follow:"old.exe"};
+    if(method==="InstallOffline")busy=true;
+    if(method==="CancelOffline")busy=false;
+    if(method==="OfflineStatus")return {Installed:false,Busy:busy,Message:""};
+  });
+  render(<Workspace/>);
+  fireEvent.click(screen.getByText("设置"));
+  const start=await screen.findByText("安装离线服务");
+  await waitFor(()=>expect(start).toBeEnabled());
+  expect(screen.getByLabelText("跟随范围")).toHaveValue("list");
+  expect(api).not.toHaveBeenCalledWith("InstallOffline",expect.anything());
+  const source=screen.getByLabelText("安装下载源");
+  expect(source).toHaveValue("auto");
+  fireEvent.change(source,{target:{value:"mirror"}});
+  fireEvent.click(start);
+  const cancel=await screen.findByText("取消安装");
+  expect(source).toBeDisabled();
+  expect(api).toHaveBeenCalledWith("InstallOffline","mirror");
+  fireEvent.click(cancel);
+  window.localStorage?.removeItem("offline-source");
+  await screen.findByText("安装离线服务");
+  expect(api).toHaveBeenCalledWith("CancelOffline");
+});
+
+it("keeps the failing self-test visible and offers the log path if opening fails", async()=>{
+  api.mockImplementation(async method=>{
+    if(method==="Library")return {records:[],terms:[]};
+    if(method==="Settings")return {rate:1};
+    if(method==="OfflineStatus")return {Installed:false,Busy:false,Message:"英语朗读自检失败，ImportError",LogPath:"/Lexo/offline-v1/install-error.txt"};
+    if(method==="OpenOfflineLog")throw new Error("no handler");
+  });
+  render(<Workspace/>);
+  fireEvent.click(screen.getByText("设置"));
+  fireEvent.click(await screen.findByText("打开上次安装错误日志"));
+  expect(api).toHaveBeenCalledWith("OpenOfflineLog");
+  expect(await screen.findByText(/install-error.txt/)).toBeInTheDocument();
+  expect(screen.getByText(/英语朗读自检失败，ImportError/)).toBeInTheDocument();
+});
+
+it("tests the guide without changing settings or requiring the translation service",async()=>{
+  api.mockImplementation(async method=>{
+    if(method==="Library")return {records:[],terms:[]};
+    if(method==="Settings")return {rate:1};
+    if(method==="GuideTestStatus")return "测试词已渲染 · 未找到焦点控件";
+  });
+  render(<Workspace/>);
+  fireEvent.click(screen.getByText("设置"));
+  fireEvent.click(await screen.findByText("测试联想"));
+  expect(await screen.findByText(/测试词已渲染/)).toBeInTheDocument();
+  expect(api).toHaveBeenCalledWith("TestGuide");
+  expect(api).not.toHaveBeenCalledWith("SaveSettings",expect.anything());
 });

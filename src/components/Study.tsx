@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { shell } from "../api/lexo";
 import type { PhonicsSegment, SentenceChunk, VocabStatus } from "../types/models";
 import { SentenceDetail } from "./SentenceDetail";
@@ -35,17 +35,15 @@ interface Props {
   auto?: boolean;
 }
 
-const Repeat = createContext(false);
 
-function Play({ text }: {text: string}) {
+export function Play({ text }: {text: string}) {
   const [error, setError] = useState(false);
-  const repeat = useContext(Repeat);
   const [playing, setPlaying] = useState(false);
-  return <button className="speak" aria-label={`朗读 ${text}`} onClick={() => {
+  return <button className="speak" aria-pressed={playing} aria-label={`朗读 ${text}`} onClick={() => {
     setError(false);
     if (playing) { void shell("StopSpeech"); return; }
     setPlaying(true);
-    void shell("Speak", text, !!repeat).catch(() => setError(true)).finally(() => setPlaying(false));
+    void shell("Speak", text, false).catch(() => setError(true)).finally(() => setPlaying(false));
   }}>{error ? "朗读失败" : playing ? "■" : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q6 6 0 12"/></svg>}</button>;
 }
 
@@ -64,7 +62,6 @@ export function Familiarity({ kind, word, status, refresh }: {
 
 export function Study({ english, translation, event = "", preview = false, terms = [], refresh, auto = true }: Props) {
   const [stack, setStack] = useState<Page[]>([{ text: english, context: "" }]);
-  const [repeat, setRepeat] = useState(false);
   const [grammar, setGrammar] = useState(false);
   const [loading, setLoading] = useState(false);
   const article = useRef<HTMLElement>(null);
@@ -116,7 +113,7 @@ export function Study({ english, translation, event = "", preview = false, terms
     });
   }
   const visual = a?.kind === "sentence" && grammar;
-  return <Repeat.Provider value={repeat}><article ref={article} className="study">
+  return <article ref={article} className="study">
     {stack.length > 1 && <button className="study-back" onClick={back}>← 返回</button>}
     <div className="study-lead">
       {visual ? <SentenceDetail analysis={{ translation: "", chunks: a.chunks,
@@ -126,8 +123,6 @@ export function Study({ english, translation, event = "", preview = false, terms
       {stack.length === 1 && translation && <p>{translation}</p>}
       <div className="study-actions">
         <Play text={page.text} />
-        <label><input type="checkbox" checked={repeat} onChange={e => setRepeat(e.target.checked)} /> 循环</label>
-        <button onClick={() => void shell("StopSpeech")}>停止</button>
       </div>
     </div>
     {loading ? <p role="status">解析中…</p> : !a && <button onClick={() => void analyze(page)}>{page.failed ? "解析失败，重试" : "查看解析"}</button>}
@@ -151,5 +146,5 @@ export function Study({ english, translation, event = "", preview = false, terms
         </div>)}
       </section>)}
     </>}
-  </article></Repeat.Provider>;
+  </article>;
 }

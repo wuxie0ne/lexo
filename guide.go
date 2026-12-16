@@ -1,0 +1,236 @@
+//go:build windows || darwin
+
+package main
+
+import (
+	"errors"
+	"fmt"
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wuxie0ne/english-learner/internal/assist"
+	"github.com/wuxie0ne/english-learner/internal/model"
+	"github.com/wuxie0ne/english-learner/internal/store"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Guide struct {
+	English, Source string
+	Hints           store.Hints
+	TestID          int
+}
+type guideState struct {
+	sync.Mutex
+	view        Guide
+	allow       model.FollowRule
+	epoch       int
+	placed      bool
+	sample      *Guide
+	testUntil   time.Time
+	sampleUntil time.Time
+	testID      int
+	painted     bool
+	status      string
+	matched     string
+}
+
+func (s *ShellService) Licenses() string                   { return assist.ECD + "\n" + assist.CMU }
+func (s *ShellService) Suggestions(q string) []assist.Word { return assist.Suggest(q) }
+func (s *ShellService) CurrentGuide() Guide {
+	s.state.Lock()
+	defer s.state.Unlock()
+	if s.state.sample != nil {
+		return *s.state.sample
+	}
+	return s.state.view
+}
+
+// Exercise the normal dictionary, history query, native window and WebView.
+// Keep the user's pinned sentence separate and never insert a test record.
+func (s *ShellService) TestGuide() error {
+	h, err := s.db.Hints("confim", "", "")
+	if err != nil {
+		return fmt.Errorf("本地检索失败，%w", err)
+	}
+	if len(h.Words) == 0 {
+		return errors.New("本地词典未返回测试词")
+	}
+	s.state.Lock()
+	s.state.epoch++
+	s.state.testID = s.state.epoch
+	s.state.testUntil = time.Now().Add(30 * time.Second)
+	s.state.sampleUntil = time.Now().Add(6 * time.Second)
+	s.state.status = "等待外部编辑框"
+	s.state.matched = ""
+	s.state.painted = false
+	s.state.sample = &Guide{Hints: h, TestID: s.state.testID}
+	s.state.Unlock()
+	s.renderGuide()
+	return nil
+}
+
+func (s *ShellService) GuidePainted(id int) {
+	s.state.Lock()
+	defer s.state.Unlock()
+	if id == s.state.testID && id != 0 {
+		s.state.painted = true
+	}
+}
+
+func (s *ShellService) GuideTestStatus() string {
+	s.state.Lock()
+	defer s.state.Unlock()
+	display := "等待悬浮窗渲染"
+	if s.state.painted {
+		display = "测试词已渲染"
+	}
+	if s.state.allow == nil {
+		return display + " · 联想已关闭或暂停，请检查设置与托盘菜单"
+	}
+	if s.state.matched != "" {
+		return display + " · " + s.state.matched
+	}
+	return display + " · " + s.state.status
+}
+func (s *ShellService) configure(list model.FollowRule) {
+	s.state.Lock()
+	s.state.sample = nil
+	s.state.allow = list
+	s.state.epoch++
+	s.state.view.Hints = store.Hints{}
+	s.state.Unlock()
+	s.renderGuide()
+}
+func (s *ShellService) DismissGuide() {
+	s.state.Lock()
+	if s.state.sample != nil {
+		s.state.sample = nil
+	} else {
+		s.state.view = Guide{}
+	}
+	s.state.epoch++
+	s.state.Unlock()
+	s.renderGuide()
+}
+func (s *ShellService) ShowTranslation(id, source, text string) error {
+	if err := s.db.Record(id, "translation", source, text, text); err != nil {
+		return err
+	}
+	s.state.Lock()
+	s.state.sample = nil
+	s.state.view = Guide{English: text, Source: source}
+	s.state.epoch++
+	s.state.Unlock()
+	s.renderGuide()
+	return nil
+}
+func (s *ShellService) renderGuide() {
+	application.InvokeSync(func() {
+		v := s.CurrentGuide()
+		if v.English == "" && len(v.Hints.Lines)+len(v.Hints.Words) == 0 {
+			s.guide.Hide()
+			s.guide.DispatchWailsEvent(&application.CustomEvent{Name: "guide:changed"})
+			return
+		}
+		if !s.state.placed || v.TestID != 0 {
+			screen, _ := s.workspace.GetScreen()
+			if screen != nil {
+				a := screen.WorkArea
+				w := min(470, a.Width)
+				s.guide.SetBounds(application.Rect{X: a.X + max(0, a.Width-w-12), Y: a.Y + a.Height - 254, Width: w, Height: 230})
+				s.state.placed = true
+			}
+		}
+		if !s.guide.IsVisible() {
+			followDesktop(s.guide, nil)
+			present(s.guide)
+		}
+		s.guide.DispatchWailsEvent(&application.CustomEvent{Name: "guide:changed"})
+	})
+}
+
+var leftWords = regexp.MustCompile("[A-Za-z ,’'-]*$")
+var rightWords = regexp.MustCompile("^[A-Za-z ,’'-]*")
+
+func (s *ShellService) follow(done <-chan struct{}) {
+	_ = assist.Suggest("hello")
+	timer := time.NewTicker(85 * time.Millisecond)
+	defer timer.Stop()
+	var oldL, oldR string
+	var last time.Time
+	for {
+		select {
+		case <-done:
+			return
+		case <-timer.C:
+		}
+		s.state.Lock()
+		testing := time.Now().Before(s.state.testUntil)
+		if s.state.sample != nil && time.Now().After(s.state.sampleUntil) {
+			s.state.sample = nil
+			s.state.Unlock()
+			s.renderGuide()
+			continue
+		}
+		previous := s.state.view.Hints.Lines
+		list, epoch, exclude := s.state.allow, s.state.epoch, s.state.view.English
+		s.state.Unlock()
+		if list == nil {
+			oldL = ""
+			oldR = ""
+			continue
+		}
+		left, right, status := readCaret(list)
+		left, right = leftWords.FindString(left), rightWords.FindString(right)
+		if testing && status != "" {
+			s.state.Lock()
+			if epoch == s.state.epoch && (left == "" && right == "" || left != oldL || right != oldR) {
+				s.state.status = status
+				if (status == "TextPattern" || status == "TextPattern2" || status == "AX") && left == "" {
+					s.state.status += " · 已找到光标，请在光标前输入至少两个英文字母"
+				}
+			}
+			s.state.Unlock()
+		}
+		if strings.TrimSpace(left) == "" && exclude == "" {
+			right = ""
+		}
+		if oldL == left && oldR == right {
+			if last.IsZero() || time.Since(last) < 8*time.Second || exclude != "" {
+				continue
+			}
+			last = time.Time{}
+			left = ""
+			right = ""
+		} else {
+			oldL, oldR = left, right
+			last = time.Now()
+		}
+		h, err := s.db.Hints(left, right, exclude, previous...)
+		if err != nil {
+			s.state.Lock()
+			if testing {
+				s.state.status = "本地历史检索失败"
+			}
+			s.state.Unlock()
+			oldL, oldR = "", ""
+			continue
+		}
+		s.state.Lock()
+		if s.state.epoch != epoch {
+			s.state.Unlock()
+			continue
+		}
+		if testing && left != "" {
+			s.state.status = fmt.Sprintf("%s · 词典 %d 条，例句 %d 条", status, len(h.Words), len(h.Lines))
+			if len(h.Words)+len(h.Lines) > 0 {
+				s.state.matched = s.state.status
+				s.state.sample = nil
+			}
+		}
+		s.state.view.Hints = h
+		s.state.Unlock()
+		s.renderGuide()
+	}
+}
