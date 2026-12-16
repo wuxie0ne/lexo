@@ -1,8 +1,9 @@
+import { OfflineService } from "./OfflineService";
 import { useEffect, useState } from "react";
 import { shell } from "../api/lexo";
 
-type Config = Record<"hotkey" | "baseURL" | "model" | "key" | "translation" | "analysis" | "voice" | "ttsProvider" | "ttsKey" | "ttsVoice" | "ttsStyle", string> & {rate: number};
-type Field = Exclude<keyof Config, "voice" | "rate">;
+type Config = Record<"followMode"|"followExclude"|"follow"|"azureKey"|"azureRegion"|"speechKey"|"speechVoice"|"hotkey" | "baseURL" | "model" | "key" | "translation" | "analysis" | "voice" | "ttsProvider" | "ttsKey" | "ttsVoice" | "ttsStyle", string> & {rate: number; builtinTranslation:boolean};
+type Field = Exclude<keyof Config, "voice" | "rate" | "builtinTranslation">;
 
 const defaultKey = "CmdOrCtrl+Shift+L";
 const mac = /Mac/.test(navigator.platform);
@@ -52,7 +53,48 @@ function Shortcut({value, change}: {value: string; change: (key: string) => void
   </section>;
 }
 
+function GuideTest() {
+  const [result, setResult] = useState("");
+  const [until, setUntil] = useState(0);
+  useEffect(() => {
+    if (!until) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const status = await shell<string>("GuideTestStatus");
+        if (!active) return;
+        setResult(status);
+        if (Date.now() < until) timer = setTimeout(poll, 750);
+        else setUntil(0);
+      } catch {
+        if (active) {
+          setResult("检测状态读取失败");
+          setUntil(0);
+        }
+      }
+    }
+    void poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [until]);
+  async function start() {
+    setResult("正在检索测试词…");
+    try {
+      await shell("TestGuide");
+      setUntil(Date.now() + 30000);
+    } catch (e) {
+      setResult(e instanceof Error ? e.message : String(e));
+    }
+  }
+  return <>
+    <button type="button" onClick={start}>{until ? "重新测试联想" : "测试联想"}</button>
+    {until > 0 && <p>右下角应出现 confirm。请在 30 秒内切到{mac ? "文本编辑" : "记事本"}，输入 confim，再回来查看结果。测试使用已保存的跟随设置。</p>}
+    {result && <p role="status">{result}</p>}
+  </>;
+}
+
 export function Preferences({hidden = false}: {hidden?: boolean}) {
+  const [licenses,setLicenses]=useState("");
   const [voices, setVoices] = useState<string[]>([]);
   const [data, setData] = useState<Config>();
   const [previewing, setPreviewing] = useState(false);
@@ -88,12 +130,13 @@ export function Preferences({hidden = false}: {hidden?: boolean}) {
   async function run(test: boolean) {
     if (!data || busy) return;
     const next = {...data};
-    for (const k of ["hotkey","baseURL","key","model","translation","analysis","ttsKey","ttsStyle"] as const)
+    for (const k of ["azureKey","speechKey","speechVoice","hotkey","baseURL","key","model","translation","analysis","ttsKey","ttsStyle"] as const)
       next[k] = (next[k] || "").trim();
     setMessage(""); setError("");
     if (!test && next.ttsProvider === "mimo" && !next.ttsKey) return setError("请填写 MiMo 语音密钥");
     if (!test && !next.hotkey) return setError("请输入全局快捷键");
-    if (test || next.baseURL || next.model || next.key || next.translation || next.analysis) {
+    if (!test && next.ttsProvider==="azure"&&!next.speechKey)return setError("请填写 Azure 语音密钥");
+    if ((test&&!next.azureKey&&!next.builtinTranslation) || next.baseURL || next.model || next.key || next.translation || next.analysis) {
       try {
         const url = new URL(next.baseURL);
         if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw Error();
@@ -108,13 +151,13 @@ export function Preferences({hidden = false}: {hidden?: boolean}) {
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
       const code = reason.match(/HTTP (\d{3})/)?.[1];
-      setError(code ? "连接失败 · HTTP " + code + (code === "401" ? "，请检查密钥" : "") :
+      setError(reason.includes("正则")?"排除正则无效，请检查括号、转义和语法":reason.includes("安装内置")?"请先安装内置离线服务":code ? "连接失败 · HTTP " + code + (code === "401" ? "，请检查密钥" : "") :
         test ? "连接失败，请检查地址、模型与密钥" :
         reason.includes("快捷键") ? "快捷键无效或被占用，请更换组合键" : "保存失败，请检查快捷键和服务配置");
     } finally { setBusy(""); }
   }
   function field(name: Field, title: string, placeholder: string) {
-    return <label>{title}<input type={name === "key" || name === "ttsKey" ? "password" : "text"} spellCheck={false}
+    return <label>{title}<input type={name === "key" || name.endsWith("Key") ? "password" : "text"} spellCheck={false}
       autoComplete="off" placeholder={placeholder} value={data?.[name] || ""}
       onChange={e => {
         const value = e.target.value;
@@ -131,6 +174,7 @@ export function Preferences({hidden = false}: {hidden?: boolean}) {
         <header><h1>设置</h1>{dirty && <span>未保存</span>}</header>
         {!data ? error ? <button type="button" onClick={() => {setError(""); setAttempt(attempt+1);}}>重新加载</button> : "正在读取设置…" :
         <fieldset disabled={!!busy}>
+          <OfflineService builtin={!!data.builtinTranslation} select={(builtinTranslation,voice)=>edit(voice?{builtinTranslation,ttsProvider:"builtin"}:{builtinTranslation})}/>
           <section>
             <h2>模型服务</h2>
             <div className="pref-pair">
@@ -146,6 +190,30 @@ export function Preferences({hidden = false}: {hidden?: boolean}) {
               </div>
             </details>
           </section>
+          <section>
+            <h2>本地联想</h2>
+            <GuideTest />
+            <label>跟随范围<select value={data.followMode||(data.follow?"list":"all")} onChange={e=>edit({followMode:e.target.value})}>
+              <option value="all">全部应用（可排除）</option>
+              <option value="list">仅指定应用</option>
+              <option value="off">关闭联想</option>
+            </select></label>
+            {(data.followMode==="list"||(!data.followMode&&data.follow))&&field("follow","允许跟随的应用（英文逗号分隔）","notepad.exe 或 com.apple.TextEdit")}
+            {data.followMode!=="off"&&<>
+              {field("followExclude","排除应用（正则表达式）",String.raw`^(KeePassXC\.exe|com\.example\..+)$`)}
+              <p>留空不排除。按 Windows 进程名或 macOS Bundle ID 匹配，忽略大小写，排除优先。用 | 分隔多个模式，例如 {String.raw`^(chrome\.exe|com\.apple\.Safari)$`}。</p>
+              <p>仅在支持的普通编辑框读取光标附近文字，本机联想，不保存或上传。浏览器排除对整个应用生效。macOS 需授予辅助功能权限。</p>
+            </>}
+            <details onToggle={e=>{if(e.currentTarget.open)void shell<string>("Licenses").then(setLicenses)}}><summary>内置离线词典 · ECDICT 与 CMUdict 授权</summary><p style={{whiteSpace:"pre-wrap"}}>{licenses}</p></details>
+          </section>
+          <section>
+            <h2>微软 Azure 中国区</h2>
+            <label>资源区域<select value={data.azureRegion||"chinaeast2"} onChange={e=>edit({azureRegion:e.target.value})}>
+              <option value="chinaeast2">中国东部 2</option><option value="chinanorth2">中国北部 2</option><option value="chinanorth3">中国北部 3</option>
+            </select></label>
+            {field("azureKey","Azure 翻译密钥","留空使用上方模型")}
+            <p>选择外部服务并填写密钥后，翻译和连接测试使用微软中国区。英文润色和深入解析仍需模型服务。所有密钥以明文存储在本机。</p>
+          </section>
           <Shortcut value={data.hotkey} change={hotkey => edit({hotkey})}/>
           <section>
             <div className="voice-head"><h2>朗读</h2>
@@ -154,19 +222,21 @@ export function Preferences({hidden = false}: {hidden?: boolean}) {
             <div className="pref-pair">
               <label>语音服务<select disabled={previewing} value={data.ttsProvider} onChange={e=>edit({ttsProvider:e.target.value})}>
                 <option value="local">系统语音 · 离线</option>
-                <option value="mimo">小米 MiMo · v2.5 TTS</option>
+                <option value="builtin">Kokoro · 内置离线</option><option value="kokoro">Kokoro · 外部本机服务</option><option value="azure">微软 Azure 中国区</option><option value="mimo">小米 MiMo · v2.5 TTS</option>
               </select></label>
               {data.ttsProvider === "mimo" ?
               <label>音色<select value={data.ttsVoice} onChange={e=>edit({ttsVoice:e.target.value})}>
                 {["Chloe","Mia","Milo","Dean","冰糖","茉莉","苏打","白桦"].map(v=><option key={v}>{v}</option>)}
               </select></label> :
 
+            data.ttsProvider==="builtin"?<small>需安装内置离线服务</small>:data.ttsProvider==="kokoro"?<small>需启动 offline 本机服务</small>:data.ttsProvider==="azure"?field("speechVoice","英文音色","en-US-JennyNeural"):
             <label>音色<select value={data.voice || ""} onChange={e=>edit({voice:e.target.value})}>
               <option value="">系统默认</option>
               {voices.map(v => <option key={v}>{v}</option>)}
             </select></label>
             }
             </div>
+            {data.ttsProvider==="azure"&&field("speechKey","Azure 语音密钥","与上方资源区域对应")}
             {data.ttsProvider === "mimo" ? <>
               {field("ttsKey","MiMo 语音密钥","独立于翻译服务的 API Key")}
               {field("ttsStyle","朗读风格（可选）","例如：语速稍慢，清晰自然，适合跟读")}

@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"unicode/utf16"
 	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -54,30 +53,11 @@ func (t target) restore() bool {
 	return capture() == t
 }
 func (t target) release() {}
-func (t target) insert(text string) bool {
-	if t.field == 0 || !t.restore() {
-		return false
-	}
-	// INPUT on Windows amd64: 8-byte header followed by the 32-byte input union.
-	type input struct {
-		Kind     uint32
-		_        uint32
-		VK, Scan uint16
-		Flags    uint32
-		_        [24]byte
-	}
-	var batch []input
-	for _, unit := range utf16.Encode([]rune(text)) {
-		batch = append(batch, input{Kind: 1, Scan: unit, Flags: 4}, input{Kind: 1, Scan: unit, Flags: 6})
-	}
-	for _, key := range []uintptr{0x10, 0x11, 0x12, 0x5b, 0x5c} {
-		if state, _, _ := user32.NewProc("GetAsyncKeyState").Call(key); state&0x8000 != 0 {
-			return false
-		}
-	}
-	if len(batch) == 0 || capture() != t {
-		return false
-	}
-	n, _, _ := user32.NewProc("SendInput").Call(uintptr(len(batch)), uintptr(unsafe.Pointer(&batch[0])), unsafe.Sizeof(batch[0]))
-	return n == uintptr(len(batch))
+func present(w *application.WebviewWindow) {
+	// Keep Wails and WebView2 visibility in sync without activating the guide.
+	h := uintptr(w.NativeWindow())
+	const exStyle = ^uintptr(19)
+	style, _, _ := user32.NewProc("GetWindowLongPtrW").Call(h, exStyle)
+	user32.NewProc("SetWindowLongPtrW").Call(h, exStyle, style|0x08000000)
+	w.Show()
 }

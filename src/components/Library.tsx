@@ -130,7 +130,7 @@ export function Insight() {
       <Study key={query.id} event={query.lookup ? query.id : query.session} preview={!query.lookup}
         english={isChinese(query.text) ? answer : query.text}
         translation={isChinese(query.text) ? query.text : answer}
-        terms={terms} refresh={refresh} /> : <p role="status">正在翻译…</p>}
+        terms={terms} refresh={refresh} auto={false} /> : <p role="status">正在翻译…</p>}
     </div></div>
   </main>;
 }
@@ -193,7 +193,7 @@ export function Workspace() {
       <main className="lexo-panel">
         {(error || message) && <p role="alert">{message || "加载失败"}</p>}
         {entry ? <>
-          <small>{entry.kind === "lookup" ? "查询" : "输出"} · {new Date(entry.created * 1000).toLocaleString()}</small>
+          <small>{entry.kind === "lookup" ? "查询" : entry.kind==="translation"?"翻译":"输出"} · {new Date(entry.created * 1000).toLocaleString()}</small>
           <Study key={entry.event} event={entry.event} english={entry.english}
             translation={entry.english === entry.source ? entry.result : entry.source} terms={terms} refresh={refresh} auto={false} />
           <section>{terms.filter(t => t.events.includes(entry.event)).map(t =>

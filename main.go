@@ -6,8 +6,11 @@ import (
 	"context"
 	"embed"
 	"errors"
+	"github.com/wuxie0ne/english-learner/internal/assist"
+	"github.com/wuxie0ne/english-learner/internal/offline"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +18,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wuxie0ne/english-learner/internal/instance"
 	"github.com/wuxie0ne/english-learner/internal/model"
 	"github.com/wuxie0ne/english-learner/internal/speech"
 	"github.com/wuxie0ne/english-learner/internal/store"
@@ -26,7 +30,18 @@ var frontend embed.FS
 //go:embed assets/tray.png
 var trayIcon []byte
 
+type trayAction struct {
+	label string
+	run   func()
+}
+
 func main() {
+	guard := instance.Acquire()
+	if guard == nil {
+		return
+	}
+	defer guard.Close()
+
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		log.Fatal(err)
@@ -36,17 +51,24 @@ func main() {
 		log.Fatal(err)
 	}
 	defer db.Close()
-	app := application.New(application.Options{Name: "Lexo", Icon: trayIcon, Assets: application.AssetOptions{Handler: application.AssetFileServerFS(frontend)}, Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true}})
-	shell := &ShellService{db: db, app: app}
+	var tray desktopTray
+	app := application.New(application.Options{Name: "Lexo", Icon: trayIcon, Assets: application.AssetOptions{Handler: application.AssetFileServerFS(frontend)}, Windows: tray.options()})
+	shell := &ShellService{db: db, app: app, local: offline.New(filepath.Join(dir, "Lexo", "offline-v1"))}
+	defer shell.local.Close()
 	app.RegisterService(application.NewService(shell))
 	defer shell.player.Stop()
 	shell.workspace = app.Window.NewWithOptions(application.WebviewWindowOptions{Name: "workspace", BackgroundType: application.BackgroundTypeTranslucent, Windows: application.WindowsWindow{BackdropType: application.Acrylic}, Mac: application.MacWindow{Backdrop: application.MacBackdropTranslucent}, Title: "Lexo", URL: "/?window=workspace", Width: 980, Height: 680, MinWidth: 640, MinHeight: 480})
+	shell.guide = floating(app, "guide", 470, 230)
+	done := make(chan struct{})
+	defer close(done)
 	shell.input = floating(app, "input", 680, 58)
 	shell.insight = floating(app, "insight", 408, 130)
-	for _, w := range []*application.WebviewWindow{shell.workspace, shell.input, shell.insight} {
+	for _, w := range []*application.WebviewWindow{shell.workspace, shell.input, shell.insight, shell.guide} {
 		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 			e.Cancel()
-			if w == shell.input {
+			if w == shell.guide {
+				shell.DismissGuide()
+			} else if w == shell.input {
 				shell.requestClose()
 			} else if w == shell.insight {
 				shell.HideInsight()
@@ -64,7 +86,7 @@ func main() {
 					if shell.input.IsFocused() {
 						return
 					}
-					if shell.input.IsVisible() && !shell.delivered {
+					if shell.input.IsVisible() {
 						shell.requestClose()
 					}
 					shell.dismissInsight()
@@ -72,26 +94,42 @@ func main() {
 			})
 		})
 	}
-	menu := app.NewMenu()
-	menu.Add("Input").OnClick(func(*application.Context) { shell.toggle() })
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		guard.Listen(func() { tray.restore(); shell.showWorkspace() })
 		cfg, _ := shell.Settings()
+		shell.state.Lock()
+		shell.state.allow, _ = cfg.FollowRule()
+		shell.state.Unlock()
+		go shell.follow(done)
 		if shell.bind(cfg.Hotkey) != nil {
 			shell.workspace.DispatchWailsEvent(&application.CustomEvent{Name: "hotkey:error"})
 		}
 	})
-	menu.Add("Workspace").OnClick(func(*application.Context) {
-		application.InvokeSync(func() { followDesktop(shell.workspace, nil) })
-		shell.workspace.Show()
-		shell.workspace.UnMinimise()
-		shell.workspace.Focus()
+	tray.install(shell, []trayAction{
+		{"Input", shell.toggle},
+		{"Workspace", shell.showWorkspace},
+		{"暂停输入联想", func() { shell.configure(nil) }},
+		{"恢复输入联想", func() {
+			if cfg, err := shell.Settings(); err == nil {
+				rule, _ := cfg.FollowRule()
+				shell.configure(rule)
+			}
+		}},
+		{},
+		{"退出 Lexo", app.Quit},
 	})
-	menu.AddSeparator()
-	menu.Add("退出 Lexo").OnClick(func(*application.Context) { app.Quit() })
-	app.SystemTray.New().SetIcon(trayIcon).SetMenu(menu).SetTooltip("Lexo")
 	if err := app.Run(); err != nil {
 		log.Print(err)
 	}
+}
+
+func (s *ShellService) showWorkspace() {
+	application.InvokeAsync(func() {
+		followDesktop(s.workspace, nil)
+		s.workspace.Show()
+		s.workspace.UnMinimise()
+		s.workspace.Focus()
+	})
 }
 
 func floating(app *application.App, name string, width, height int) *application.WebviewWindow {
@@ -107,7 +145,7 @@ func floating(app *application.App, name string, width, height int) *application
 	opts.BackgroundType = application.BackgroundTypeTranslucent
 	opts.Windows.BackdropType = application.Acrylic
 	opts.Mac.Backdrop = application.MacBackdropTranslucent
-	if name == "insight" {
+	if name == "insight" || name == "guide" {
 		opts.Mac.WindowClass = application.MacWindowClassPanel
 		opts.Mac.PanelPreferences.NonActivating = true
 	}
@@ -126,6 +164,15 @@ func (s *ShellService) PreviewVoice(cfg model.Settings) error {
 	return s.readAloud(cfg, "Good morning. Let's practice English together.", false)
 }
 func (s *ShellService) readAloud(cfg model.Settings, text string, repeat bool) error {
+	if cfg.TTSProvider == "builtin" {
+		return s.player.PlayManaged(text, cfg.Rate, s.local.Speak)
+	}
+	if cfg.TTSProvider == "kokoro" {
+		return s.player.PlayLocalVoice(text, cfg.Rate)
+	}
+	if cfg.TTSProvider == "azure" {
+		return s.player.PlayAzure(cfg.SpeechKey, cfg.AzureRegion, cfg.SpeechVoice, text, cfg.Rate)
+	}
 	if cfg.TTSProvider == "mimo" {
 		return s.player.PlayMiMo(speech.MiMo{Key: cfg.TTSKey, Voice: cfg.TTSVoice, Style: cfg.TTSStyle}, text, repeat)
 	}
@@ -134,16 +181,17 @@ func (s *ShellService) readAloud(cfg model.Settings, text string, repeat bool) e
 func (s *ShellService) StopSpeech() { s.player.Stop() }
 
 type ShellService struct {
-	player                    speech.Player
-	app                       *application.App
-	workspace, input, insight *application.WebviewWindow
-	db                        *store.Store
-	mu                        sync.Mutex
-	current                   Query
-	hotkey                    string
-	original                  target
-	screen                    *application.Screen
-	delivered                 bool
+	local                            *offline.Service
+	player                           speech.Player
+	app                              *application.App
+	state                            guideState
+	guide, workspace, input, insight *application.WebviewWindow
+	db                               *store.Store
+	mu                               sync.Mutex
+	current                          Query
+	hotkey                           string
+	original                         target
+	screen                           *application.Screen
 }
 
 func (s *ShellService) requestClose() {
@@ -185,7 +233,7 @@ func (s *ShellService) SaveDraft(session, text string) error {
 func (s *ShellService) HideInput() {
 	application.InvokeSync(func() {
 		// A click outside must keep focus where the user put it.
-		restore := !s.delivered && s.input.IsFocused()
+		restore := s.input.IsFocused()
 		s.input.Hide()
 		s.dismissInsight()
 		if restore {
@@ -204,7 +252,7 @@ func (s *ShellService) toggle() {
 		}
 		s.original.release()
 		s.original = capture()
-		s.delivered = false
+
 		screen := s.original.screen()
 		if screen == nil {
 			screen, _ = s.workspace.GetScreen()
@@ -217,23 +265,6 @@ func (s *ShellService) toggle() {
 		s.input.Focus()
 		s.input.DispatchWailsEvent(&application.CustomEvent{Name: "input:focus"})
 	})
-}
-
-func (s *ShellService) Insert(text string) error {
-	return application.InvokeSyncWithError(func() error {
-		if s.delivered || !s.input.IsFocused() || strings.TrimSpace(text) == "" || strings.IndexFunc(text, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }) >= 0 {
-			return errors.New("请手动复制")
-		}
-		if !s.original.insert(text) {
-			s.input.Focus()
-			return errors.New("未能确认目标")
-		}
-		s.delivered = true
-		return nil
-	})
-}
-func (s *ShellService) SaveOutput(session, source, text string) error {
-	return s.db.SaveInput(session, source, text)
 }
 
 func (s *ShellService) bind(key string) error {
@@ -301,7 +332,11 @@ func (s *ShellService) Inspect(q Query) {
 		s.mu.Unlock()
 		followDesktop(s.insight, s.input)
 		if screen, err := s.input.GetScreen(); err == nil && screen != nil {
-			s.insight.SetBounds(insightRect(screen.WorkArea, 130))
+			rect := insightRect(screen.WorkArea, 130)
+			if s.guide.IsVisible() {
+				rect.Y = screen.WorkArea.Y + 20
+			}
+			s.insight.SetBounds(rect)
 		}
 		s.insight.Show()
 		s.insight.DispatchWailsEvent(&application.CustomEvent{Name: "insight:query"})
@@ -337,6 +372,10 @@ func (s *ShellService) ResizeInsight(id string, height int) {
 func (s *ShellService) CurrentQuery() Query { s.mu.Lock(); defer s.mu.Unlock(); return s.current }
 func (s *ShellService) Settings() (model.Settings, error) {
 	cfg, err := s.db.Settings()
+	if err != nil {
+		return model.Settings{FollowMode: "off"}, err
+	}
+	cfg.FollowMode = cfg.Mode()
 	if cfg.Hotkey == "" {
 		cfg.Hotkey = "CmdOrCtrl+Shift+L"
 	}
@@ -345,31 +384,74 @@ func (s *ShellService) Settings() (model.Settings, error) {
 	}
 	return cfg, err
 }
+func (s *ShellService) OfflineStatus() offline.Status { return s.local.Status() }
+func (s *ShellService) OpenOfflineLog() error {
+	path := s.local.Status().LogPath
+	if path == "" {
+		return errors.New("没有可用的安装错误日志")
+	}
+	return s.app.Browser.OpenFile(path)
+}
+func (s *ShellService) InstallOffline(mode string) error { return s.local.Install(mode) }
+func (s *ShellService) CancelOffline()                   { s.local.Cancel() }
 func (s *ShellService) SaveSettings(settings model.Settings) error {
 	if err := settings.ValidateForSave(); err != nil {
 		return err
 	}
+	if settings.BuiltinTranslation || settings.TTSProvider == "builtin" {
+		st := s.local.Status()
+		if !st.Installed || st.Busy {
+			return errors.New("请先安装内置离线服务")
+		}
+	}
 	if err := s.bind(settings.Hotkey); err != nil {
 		return err
 	}
-	return s.db.SaveSettings(settings)
+	if err := s.db.SaveSettings(settings); err != nil {
+		return err
+	}
+	rule, _ := settings.FollowRule()
+	s.configure(rule)
+	return nil
 }
 func (s *ShellService) TestSettings(ctx context.Context, settings model.Settings) error {
+	if settings.BuiltinTranslation {
+		_, err := s.local.Translate(ctx, "你好", true)
+		return err
+	}
 	return settings.Test(ctx)
 }
-func (s *ShellService) Generate(ctx context.Context, text string) ([]string, error) {
+func (s *ShellService) Generate(ctx context.Context, text, id string) (string, error) {
 	settings, err := s.db.Settings()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return settings.Generate(ctx, text)
+	if settings.BuiltinTranslation {
+		if !hasChinese(text) {
+			return text, nil
+		}
+		return s.local.Translate(ctx, text, true)
+	}
+	return settings.WriteEnglish(ctx, text, func(part string) {
+		s.input.DispatchWailsEvent(&application.CustomEvent{Name: "write:" + id, Data: part})
+	})
 }
 func (s *ShellService) Lookup(ctx context.Context, q Query) (string, error) {
 	settings, err := s.db.Settings()
 	if err != nil {
 		return "", err
 	}
-	result, err := settings.Lookup(ctx, q.Text)
+	var result string
+	if word, ok := assist.Exact(q.Text); ok {
+		result = word.Meaning
+		if word.IPA != "" {
+			result = "/" + word.IPA + "/  " + result
+		}
+	} else if settings.BuiltinTranslation {
+		result, err = s.local.Translate(ctx, q.Text, hasChinese(q.Text))
+	} else {
+		result, err = settings.Lookup(ctx, q.Text)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -377,4 +459,8 @@ func (s *ShellService) Lookup(ctx context.Context, q Query) (string, error) {
 		err = s.db.SaveLookup(q.ID, q.Text, result)
 	}
 	return result, err
+}
+
+func hasChinese(v string) bool {
+	return strings.ContainsFunc(v, func(r rune) bool { return unicode.Is(unicode.Han, r) })
 }

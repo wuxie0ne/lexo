@@ -33,6 +33,5 @@ func (s *Store) SaveSettings(settings model.Settings) error {
 }
 
 func (s *Store) SaveLookup(event, source, result string) error {
-	_, err := s.db.Exec("INSERT OR IGNORE INTO records(event,kind,source,result) VALUES(?,'lookup',?,?)", event, source, result)
-	return err
+	return s.Record(event, "lookup", source, result, model.English(source, result))
 }

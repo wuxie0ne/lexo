@@ -11,10 +11,10 @@ import (
 )
 
 type Store struct {
-	db      *sql.DB
-	mu      sync.Mutex
-	active  string
-	pending []pendingAnalysis
+	db, reader *sql.DB
+	mu         sync.Mutex
+	active     string
+	pending    []pendingAnalysis
 }
 
 func Open(configDir string) (*Store, error) {
@@ -41,10 +41,22 @@ func Open(configDir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	s := &Store{db: db}
+	if err = s.initSearch(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	reader, err := sql.Open("sqlite", filepath.Join(dir, "lexo.db")+"?_pragma=query_only(1)&_pragma=busy_timeout(100)")
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	reader.SetMaxOpenConns(1)
+	s.reader = reader
+	return s, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error { s.reader.Close(); return s.db.Close() }
 
 func (s *Store) Recent() ([]string, error) {
 	rows, err := s.db.Query(`SELECT text FROM recent ORDER BY id DESC LIMIT 20`)
@@ -86,6 +98,12 @@ func (s *Store) SaveInput(session, draft, output string) error {
 			return err
 		}
 		if _, err = tx.Exec(`INSERT OR IGNORE INTO records(event,kind,source,result) VALUES(?,'output',?,?)`, session, draft, output); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("DELETE FROM lines WHERE event=?", session); err != nil {
+			return err
+		}
+		if err = indexLines(tx, session, output); err != nil {
 			return err
 		}
 		for _, p := range s.pending {

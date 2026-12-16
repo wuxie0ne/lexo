@@ -30,26 +30,16 @@ it("flushes the final draft before hiding and cleans up window events", async ()
   expect(events.size).toBe(0);
 });
 
-it("does not deliver twice when saving fails and Escape retries", async () => {
+it("pins one translation on Enter without sending keystrokes",async()=>{
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  let fail = true;
-  call.mockImplementation(async (name: string) => {
-    if (name.endsWith("Recent")) return [];
-    if (name.endsWith("Generate")) return ["Output"];
-    if (name.endsWith("SaveOutput") && fail) throw new Error();
-  });
-  render(<DesktopInput />);
-  const editor = screen.getByRole("textbox");
-  fireEvent.change(editor, { target: { value: "原文" } });
-  fireEvent.keyDown(editor, {key:"Enter"});
-  await screen.findByText("Output");
-  fireEvent.keyDown(editor, {key:"Enter"});
-  await screen.findByText(/已插入/);
-  fail = false;
-  await act(async () => { fireEvent.keyDown(editor, {key:"Escape"}); });
-  expect(call.mock.calls.filter(([name]) => name.endsWith(".Insert"))).toHaveLength(1);
-  expect(call.mock.calls.filter(([name]) => name.endsWith(".SaveOutput"))).toHaveLength(2);
-  expect(call).toHaveBeenCalledWith("main.ShellService.HideInput");
+  call.mockImplementation(async(name:string)=>name.endsWith("Generate")?"Output":[]);
+  render(<DesktopInput/>);
+  const editor=screen.getByRole("textbox");
+  fireEvent.change(editor,{target:{value:"原文"}});
+  fireEvent.keyDown(editor,{key:"Enter"});
+  await waitFor(()=>expect(call).toHaveBeenCalledWith("main.ShellService.ShowTranslation",expect.any(String),"原文","Output"));
+  expect(call).not.toHaveBeenCalledWith("main.ShellService.Insert",expect.anything());
+  expect(screen.getByRole("textbox")).toHaveValue("");
 });
 
 it("preserves the latest insight when an earlier response arrives late", async () => {
@@ -68,14 +58,14 @@ it("preserves the latest insight when an earlier response arrives late", async (
   expect(events.size).toBe(0);
 });
 
-it("keeps Input and Insight independent for both lookup and candidate preview", async () => {
+it("keeps Input and Insight independent for explicit lookup", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   let query = {};
   call.mockImplementation(async (method: string, arg: unknown) => {
     switch (method) {
       case "main.ShellService.Recent": return [];
       case "main.ShellService.Library": return {records: [], terms: []};
-      case "main.ShellService.Generate": return ["First", "Second"];
+      case "main.ShellService.Generate": return "First";
       case "main.ShellService.CurrentQuery": return query;
       case "main.ShellService.Inspect": query = arg!; events.get("insight:query")!(); return;
       case "main.ShellService.Lookup": return "翻译结果";
@@ -92,16 +82,9 @@ it("keeps Input and Insight independent for both lookup and candidate preview", 
   fireEvent.click(screen.getByLabelText("关闭"));
   expect(call).toHaveBeenCalledWith("main.ShellService.HideInsight");
   expect(editor).toHaveValue("Original");
-  fireEvent.keyDown(editor,{key:"Enter"});
-  await screen.findByText("First");
-  fireEvent.keyDown(editor,{key:"Tab"});
-  await screen.findByRole("heading",{name:"First"});
-  expect(query).toMatchObject({lookup:false,text:"First"});
-  fireEvent.keyDown(editor,{key:"ArrowDown"});
-  expect(query).toMatchObject({text:"First"});
-  await act(async () => {fireEvent.keyDown(editor,{key:"Escape"});});
+  expect(call.mock.calls.some(([name])=>name.endsWith(".Analyze"))).toBe(false);
   input.unmount();
-  expect(screen.getByRole("heading",{name:"First"})).toBeVisible();
+  expect(screen.getByText("翻译结果")).toBeVisible();
   insight.unmount();
   expect(events.size).toBe(0);
 });

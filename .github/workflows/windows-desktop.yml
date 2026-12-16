@@ -1,0 +1,51 @@
+name: Windows desktop checks
+on:
+  push:
+    branches: ['test/lexo-windows-desktop']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-11-arm
+            arch: arm64
+          - os: windows-2025
+            arch: amd64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Check native architecture and desktop session
+        shell: pwsh
+        run: |
+          go version
+          if ((go env GOHOSTARCH) -ne '${{ matrix.arch }}') { throw 'Go architecture mismatch' }
+          "Interactive: $([Environment]::UserInteractive), session: $([Diagnostics.Process]::GetCurrentProcess().SessionId)"
+          Get-Process explorer -ErrorAction SilentlyContinue | Select-Object Name,SessionId
+          exit 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Build the embedded frontend
+        run: |
+          npm install -g pnpm@10
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Native editor and guide test
+        env:
+          LEXO_TEST_DESKTOP: '1'
+        run: go test -count=1 -v -timeout 2m -tags=production .
+      - name: Windows services
+        if: success() || failure()
+        run: go test -count=1 ./internal/...
