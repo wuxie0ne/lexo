@@ -33,7 +33,7 @@ func clickFixture(parent, field w32.HWND) {
 	point := uintptr(uint32(x)) | uintptr(uint32(y))<<32
 	win, _, _ := user32.NewProc("WindowFromPoint").Call(point)
 	if w32.HWND(win) != field {
-		fmt.Println("CI test field is obscured")
+		fmt.Println("CI test field is obscured by class", w32.GetClassName(w32.HWND(win)), "foreground", w32.GetClassName(w32.HWND(windows.GetForegroundWindow())), "point", x, y)
 		return
 	}
 	type mouseInput struct {
@@ -53,7 +53,14 @@ func TestWindowsEditCaret(t *testing.T) {
 		defer runtime.UnlockOSThread()
 		str := w32.MustStringToUTF16Ptr
 		instance := w32.GetModuleHandle("")
-		parent := w32.CreateWindowEx(0, str("STATIC"), str("Lexo test"), w32.WS_OVERLAPPEDWINDOW|w32.WS_VISIBLE, 40, 40, 380, 150, 0, 0, instance, nil)
+		// STATIC performs transparent hit testing. Use a normal top-level
+		// window so the child can be clicked on Windows 11.
+		wc := w32.WNDCLASSEX{ClassName: str("LexoEditFixture"), Instance: instance, WndProc: user32.NewProc("DefWindowProcW").Addr()}
+		wc.Size = uint32(unsafe.Sizeof(wc))
+		if w32.RegisterClassEx(&wc) == 0 {
+			t.Fatal("register fixture window")
+		}
+		parent := w32.CreateWindowEx(0, wc.ClassName, str("Lexo test"), w32.WS_OVERLAPPEDWINDOW, 240, 210, 380, 150, 0, 0, instance, nil)
 		if parent == 0 {
 			t.Fatal("fixture window")
 		}
