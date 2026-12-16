@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -39,6 +43,8 @@ func TestWindowsGuide(t *testing.T) {
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWindowsGuide$")
 	cmd.Env = append(os.Environ(), "LEXO_GUIDE_FIXTURE_DIR="+t.TempDir())
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	// WebView2 child processes release their profile just after the host exits.
+	defer time.Sleep(time.Second)
 	if err := cmd.Run(); err != nil {
 		t.Fatal("guide process", err, ctx.Err())
 	}
@@ -50,12 +56,35 @@ func runGuideFixture(dir string) error {
 		return err
 	}
 	defer db.Close()
+	// go test compiles this package under its import path, while go build
+	// uses "main". Wails looks up named services by reflect.Type.PkgPath.
+	assets := fstest.MapFS{}
+	pkg := reflect.TypeOf(ShellService{}).PkgPath()
+	if err := fs.WalkDir(frontend, "dist", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		b, err := frontend.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.HasSuffix(path, ".js") {
+			b = bytes.ReplaceAll(b, []byte("main.ShellService."), []byte(pkg+".ShellService."))
+		}
+		assets[path] = &fstest.MapFile{Data: b}
+		return nil
+	}); err != nil {
+		return err
+	}
 	painted := make(chan struct{}, 1)
 	app := application.New(application.Options{
 		Name:    "LexoDesktopTest",
-		Assets:  application.AssetOptions{Handler: application.AssetFileServerFS(frontend)},
+		Assets:  application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
 		Windows: application.WindowsOptions{WebviewUserDataPath: filepath.Join(dir, "webview")},
 		RawMessageHandler: func(w application.Window, msg string, _ *application.OriginInfo) {
+			if strings.HasPrefix(msg, "fixture:") {
+				fmt.Println(msg)
+			}
 			if w.Name() == "guide" && msg == "lexo-confirm-visible" {
 				select {
 				case painted <- struct{}{}:
@@ -92,6 +121,7 @@ func checkGuide(s *ShellService, painted <-chan struct{}) error {
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for !strings.Contains(s.GuideTestStatus(), "已渲染") {
+		s.guide.ExecJS(`if (!window.lexoTestLoaded) {window.lexoTestLoaded = true; window.chrome.webview.postMessage("fixture: "+location.search+" "+document.readyState);}`)
 		if time.Now().After(deadline) {
 			return fmt.Errorf("preview failed: %s", s.GuideTestStatus())
 		}

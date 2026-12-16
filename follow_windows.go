@@ -85,7 +85,13 @@ func readCaret(allowed func(string) bool) (string, string, string) {
 	}
 	caret, method := caretRange(el)
 	if caret == nil {
-		return "", "", "编辑器未提供可用的文本光标，请取消选区或更换编辑器"
+		var field windows.HWND
+		if kind == 50004 && uia(el, 36, pin(&pins, &field)) {
+			if l, r, ok := editContext(field, hwnd, pid); ok {
+				return l, r, "Windows Edit"
+			}
+		}
+		return "", "", "编辑器未提供可用的文本光标（" + method + "）"
 	}
 	defer caret.Release()
 	if kind == 50030 {
@@ -159,24 +165,24 @@ func caretRange(el *ole.IUnknown) (*ole.IUnknown, string) {
 	}
 	var focused int32
 	if !uia(el, 26, pin(&p, &focused)) || focused == 0 {
-		return nil, ""
+		return nil, "焦点未确认"
 	}
 	if !uia(el, 14, 10014, pin(&p, iidText), pin(&p, &pattern)) || pattern == nil {
-		return nil, ""
+		return nil, "不支持 TextPattern"
 	}
 	defer pattern.Release()
 	if !uia(pattern, 5, pin(&p, &selection)) || selection == nil {
-		return nil, ""
+		return nil, "无法读取选区"
 	}
 	defer selection.Release()
 	var count, distance int32
 	var caret *ole.IUnknown
 	if !uia(selection, 3, pin(&p, &count)) || count != 1 || !uia(selection, 4, 0, pin(&p, &caret)) || caret == nil {
-		return nil, ""
+		return nil, "无单一选区"
 	}
 	if !uia(caret, 5, 0, pin(&p, caret), 1, pin(&p, &distance)) || distance != 0 {
 		caret.Release()
-		return nil, ""
+		return nil, "选区未折叠"
 	}
 	return caret, "TextPattern"
 }

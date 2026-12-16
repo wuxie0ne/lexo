@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,10 +33,23 @@ func TestWindowsEditCaret(t *testing.T) {
 		if field == 0 {
 			t.Fatal("fixture field")
 		}
-		w32.SetForegroundWindow(parent)
-		w32.SetFocus(field)
-		w32.SendMessage(field, w32.EM_SETSEL, 12, 12)
+		w32.ShowWindow(parent, w32.SW_SHOWNORMAL)
 		var m w32.MSG
+		// Hosted Windows may still be foregrounding the runner console at startup.
+		for attempt := 0; attempt < 20; attempt++ {
+			w32.SetForegroundWindow(parent)
+			w32.SetFocus(field)
+			w32.SendMessage(field, w32.EM_SETSEL, 12, 12)
+			for w32.PeekMessage(&m, 0, 0, 0, w32.PM_REMOVE) {
+				w32.TranslateMessage(&m)
+				w32.DispatchMessage(&m)
+			}
+			if windows.GetForegroundWindow() == windows.HWND(parent) && w32.GetFocus() == field {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		fmt.Println("fixture foreground", windows.GetForegroundWindow() == windows.HWND(parent), "field focus", w32.GetFocus() == field)
 		for w32.GetMessage(&m, 0, 0, 0) > 0 {
 			w32.TranslateMessage(&m)
 			w32.DispatchMessage(&m)
