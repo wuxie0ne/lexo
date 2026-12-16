@@ -5,8 +5,10 @@ go 1.27.3
 tool github.com/wailsapp/wails/v3/cmd/wails3
 
 require (
+	github.com/ebitengine/oto/v3 v3.4.0
 	github.com/ebitengine/purego v0.11.1
 	github.com/go-ole/go-ole v1.3.0
+	github.com/leaanthony/dmg v0.0.0-20260731074841-5c28840cf819
 	github.com/wailsapp/wails/v3 v3.1.0
 	golang.org/x/sys v0.48.0
 	modernc.org/sqlite v1.44.3
@@ -87,7 +89,6 @@ require (
 	github.com/klauspost/cpuid/v2 v2.3.0 // indirect
 	github.com/klauspost/pgzip v1.2.6 // indirect
 	github.com/leaanthony/clir v1.7.0 // indirect
-	github.com/leaanthony/dmg v0.0.0-20260731074841-5c28840cf819 // indirect
 	github.com/lithammer/fuzzysearch v1.1.8 // indirect
 	github.com/lmittmann/tint v1.1.3 // indirect
 	github.com/lucasb-eyer/go-colorful v1.3.0 // indirect
