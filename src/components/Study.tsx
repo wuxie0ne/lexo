@@ -1,3 +1,4 @@
+import { CopyButton } from "./CopyButton";
 import { useEffect, useRef, useState } from "react";
 import { shell } from "../api/lexo";
 import type { PhonicsSegment, SentenceChunk, VocabStatus } from "../types/models";
@@ -45,6 +46,13 @@ export function Play({ text }: {text: string}) {
     setPlaying(true);
     void shell("Speak", text, false).catch(() => setError(true)).finally(() => setPlaying(false));
   }}>{error ? "朗读失败" : playing ? "■" : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q6 6 0 12"/></svg>}</button>;
+}
+
+function LineActions({ text }: { text: string }) {
+  return <span className="line-actions">
+    <Play text={text} />
+    <CopyButton text={text} label={`复制 ${text}`} compact />
+  </span>;
 }
 
 export function Familiarity({ kind, word, status, refresh }: {
@@ -112,6 +120,7 @@ export function Study({ english, translation, event = "", preview = false, terms
       if (article.current) scrollHost().scrollTop = stack[stack.length - 2].scroll ?? 0;
     });
   }
+  const secondary = stack.length === 1 && translation && translation !== page.text ? translation : a?.meaning;
   const visual = a?.kind === "sentence" && grammar;
   return <article ref={article} className="study">
     {stack.length > 1 && <button className="study-back" onClick={back}>← 返回</button>}
@@ -120,9 +129,11 @@ export function Study({ english, translation, event = "", preview = false, terms
         tokens: page.text.split(/\s+/).map((text, index) => ({ text, index, lemma: text })) }}
         vocabMap={statuses} onToggleVocab={() => {}} onSpeak={() => {}} explore={explore} />
         : <h2>{page.text}</h2>}
-      {stack.length === 1 && translation && <p>{translation}</p>}
+      {stack.length === 1 && translation && translation !== page.text && <p>{translation}</p>}
       <div className="study-actions">
-        <Play text={page.text} />
+        <Play key={page.text} text={page.text} />
+        <CopyButton text={page.text} label="复制英文" />
+        {secondary && secondary !== page.text && <CopyButton text={secondary} label="复制中文" />}
       </div>
     </div>
     {loading ? <p role="status">解析中…</p> : !a && <button onClick={() => void analyze(page)}>{page.failed ? "解析失败，重试" : "查看解析"}</button>}
@@ -136,12 +147,12 @@ export function Study({ english, translation, event = "", preview = false, terms
         {a.parts.map((part, i) => <div key={i}><div>
         {a.kind === "passage" ? <button className="term" onClick={() => explore(part.en)}>{part.en}</button> :
           part.en.split(/(\s+)/).map((w, j) => w.trim() ? <button className="term" key={j} onClick={() => explore(w.replace(/^[^\w]+|[^\w]+$/g, ""))}>{w}</button> : w)}
-        </div><Play text={part.en} /><p>{part.zh}</p>
+        </div><LineActions text={part.en} /><p>{part.zh}</p>
       </div>)}</section>}
       {([a.expressions, a.words, a.examples] as const).map((group, i) => !!group?.length && <section key={i}>
         <h3>{["表达与搭配", "语境词义", "例句"][i]}</h3>
         {group.map((pair, j) => <div key={j}>
-          <button className="term" onClick={() => explore(pair.en)}>{pair.en}</button><Play text={pair.en} />
+          <button className="term" onClick={() => explore(pair.en)}>{pair.en}</button><LineActions text={pair.en} />
           <p>{pair.zh}</p>
         </div>)}
       </section>)}

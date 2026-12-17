@@ -1,8 +1,9 @@
+import { CopyButton } from "./CopyButton";
 import { Events, Window as NativeWindow } from "@wailsio/runtime";
 import { useEffect, useRef, useState } from "react";
 import { shell } from "../api/lexo";
 import { GuidePermissionNotice, Preferences } from "./Preferences";
-import { Familiarity, Study, type Term } from "./Study";
+import { Familiarity, Play, Study, type Term } from "./Study";
 
 interface Query { pinned?: boolean; id: string; session: string; text: string; lookup: boolean }
 interface Entry { event: string; english: string; kind: string; source: string; result: string; created: number }
@@ -201,7 +202,13 @@ export function Workspace() {
             <button key={t.kind+t.term} onClick={() => select(t.kind,t.term)}>{t.term}</button>)}</section>
           <button onClick={() => { if (window.confirm("删除这条记录？")) void remove(entry.event); }}>删除记录</button>
         </> : item ? <>
-          <h2>{item.term}</h2>
+          <div className="study">
+            <h2>{item.term}</h2>
+            <div className="study-actions">
+              <Play key={item.term} text={item.term} />
+              <CopyButton text={item.term} label="复制英文" />
+            </div>
+          </div>
           <Familiarity kind={item.kind} word={item.term} status={item.status} refresh={refresh} />
           {item.suggested && <button onClick={() => void shell("Learn",item.kind,item.term,"review").then(refresh).catch(() => setMessage("添加失败"))}>加入学习</button>}
           <h3>我的语境</h3>

@@ -1,4 +1,5 @@
-import { Clipboard, Events } from "@wailsio/runtime";
+import { CopyButton } from "./CopyButton";
+import { Events } from "@wailsio/runtime";
 import { useEffect, useState } from "react";
 import { shell } from "../api/lexo";
 import { Play } from "./Study";
@@ -134,7 +135,6 @@ function Line({
 export function Guide() {
   const [view, setView] = useState<GuideView>();
   const [examples, setExamples] = useState<string[]>([]);
-  const [copy, setCopy] = useState("复制");
   const [detail, setDetail] = useState(0);
   useEffect(() => {
     let version = 0;
@@ -195,18 +195,7 @@ export function Guide() {
         {English && (
           <>
             <Play key={English} text={English} />
-            <button
-              onClick={() =>
-                void Clipboard.SetText(English)
-                  .then(
-                    () => setCopy("已复制"),
-                    () => setCopy("复制失败"),
-                  )
-                  .finally(() => setTimeout(() => setCopy("复制"), 1300))
-              }
-            >
-              {copy}
-            </button>
+            <CopyButton text={English} label="复制英文" />
           </>
         )}
         <button
@@ -231,7 +220,8 @@ export function Guide() {
       ))}
       {examples.map((t) => (
         <div className="example" key={t}>
-          {line(t)}
+          <span>{line(t)}</span>
+          <CopyButton text={t} label="复制例句" compact />
         </div>
       ))}
     </main>

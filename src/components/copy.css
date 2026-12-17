@@ -1,0 +1,28 @@
+:is(.guide, .lexo-panel, .study) button.copy-action {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+:is(.guide, .lexo-panel, .study) button.copy-action:hover {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  text-decoration: none;
+}
+button.copy-action svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
