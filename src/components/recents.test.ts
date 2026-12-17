@@ -17,3 +17,7 @@ it("filters locally without reranking", () => {
   expect(filterRecent(texts, "文件")).toEqual(texts.slice(0, 2));
   expect(filterRecent(texts, "")).toEqual(texts);
 });
+
+it("shows a repeated draft only once at its newest position", () => {
+  expect(filterRecent(["Check", "Check it", "Check"], "check")).toEqual(["Check", "Check it"]);
+});

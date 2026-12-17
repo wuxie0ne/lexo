@@ -1,7 +1,7 @@
 import { CopyButton } from "./CopyButton";
 import { Events, Window as NativeWindow } from "@wailsio/runtime";
 import { useEffect, useRef, useState } from "react";
-import { shell } from "../api/lexo";
+import { cancellable, shell } from "../api/lexo";
 import { GuidePermissionNotice, Preferences } from "./Preferences";
 import { Familiarity, Play, Study, type Term } from "./Study";
 
@@ -88,11 +88,15 @@ export function Insight() {
       setQuery(prev => prev?.id === query.id ? {...prev, pinned} : prev);
     }
   }
+  const lookup = useRef<AbortController | null>(null);
   async function load(q: Query) {
+    lookup.current?.abort();
+    const controller = new AbortController();
+    lookup.current = controller;
     latest.current = q.id;
     setQuery(q); setAnswer(""); setFailed(false);
     try {
-      const result = await shell<string>("Lookup", q);
+      const result = await cancellable<string>(controller.signal, "Lookup", q);
       if (latest.current === q.id) {
         setAnswer(result);
         if (q.lookup) void refresh();
@@ -110,12 +114,13 @@ export function Insight() {
     };
     const off = Events.On("insight:query", () => void refresh());
     const closed = Events.On("insight:closed", () => {
+      lookup.current?.abort();
       generation++; latest.current = ""; setQuery(undefined); setAnswer(""); setFailed(false);
     });
     const escape = (e: KeyboardEvent) => { if (e.key === "Escape") void shell("HideInsight"); };
     window.addEventListener("keydown", escape);
     void refresh();
-    return () => { generation++; off(); closed(); window.removeEventListener("keydown", escape); };
+    return () => { lookup.current?.abort(); generation++; off(); closed(); window.removeEventListener("keydown", escape); };
   }, []);
   return <main className="lexo-panel insight">
     <header className="insight-title" ref={header}>

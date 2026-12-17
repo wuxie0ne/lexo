@@ -111,3 +111,19 @@ it("keeps keyboard selection when the pointer rests on a different row", () => {
   expect(input).toHaveValue("recheck");
   expect(document.querySelector(".lexo-input footer")).toBeNull();
 });
+
+it("waits for Chinese IME confirmation and clears stale suggestions on edit", async () => {
+  const suggest = vi.fn(async () => [{Text:"confirm", Base:"confirm", IPA:"", Phones:"", Meaning:"确认"}]);
+  render(<InputWindow recent={[]} generate={vi.fn()} inspect={vi.fn()} close={vi.fn()} suggest={suggest}/>);
+  const editor = screen.getByRole("textbox");
+  fireEvent.compositionStart(editor);
+  fireEvent.change(editor, {target:{value:"queren"}});
+  await act(async () => { await new Promise(done => setTimeout(done, 120)); });
+  expect(suggest).not.toHaveBeenCalled();
+  fireEvent.change(editor, {target:{value:"确认"}});
+  fireEvent.compositionEnd(editor);
+  await screen.findByText("confirm");
+  expect(suggest).toHaveBeenCalledExactlyOnceWith("确认");
+  fireEvent.change(editor, {target:{value:"新"}});
+  expect(screen.queryByText("confirm")).toBeNull();
+});

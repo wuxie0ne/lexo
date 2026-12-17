@@ -46,7 +46,7 @@ it("preserves the latest insight when an earlier response arrives late", async (
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   let resolve!: (value: string) => void;
   call.mockResolvedValueOnce({records: [], terms: []}).mockResolvedValueOnce({ id: "1", text: "old" })
-    .mockImplementationOnce(() => new Promise<string>(done => { resolve = done; }))
+    .mockImplementationOnce(() => Object.assign(new Promise<string>(done => { resolve = done; }), { cancel: vi.fn() }))
     .mockResolvedValueOnce({ id: "2", text: "new" }).mockResolvedValueOnce("最新");
   const view = render(<Insight />);
   await screen.findByText("old");
@@ -99,7 +99,8 @@ it("does not forward a saved key to a different endpoint", async () => {
 });
 
 it("resizes the current insight and pins it only until it is closed", async () => {
-  let resize = () => {};
+  const initial = () => {};
+  let resize = initial;
   vi.stubGlobal("ResizeObserver", class {
     constructor(fn: () => void) { resize = fn; }
     observe() {} disconnect() {}
@@ -112,6 +113,7 @@ it("resizes the current insight and pins it only until it is closed", async () =
   });
   render(<Insight />);
   await screen.findByText("你好");
+  await waitFor(() => expect(resize).not.toBe(initial));
   resize();
   expect(call).toHaveBeenCalledWith("main.ShellService.ResizeInsight","sample",expect.any(Number));
   const pin = screen.getByLabelText("固定窗口");
@@ -124,4 +126,30 @@ it("resizes the current insight and pins it only until it is closed", async () =
   act(() => events.get("insight:closed")!());
   expect(pin).toHaveAttribute("aria-pressed","false");
   expect(screen.queryByText("你好")).toBeNull();
+});
+
+it("cancels pending native generation on edit, Escape and hotkey close", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const cancel = vi.fn();
+  call.mockImplementation((name: string) => {
+    if (!name.endsWith(".Generate")) return Promise.resolve([]);
+    let reject!: () => void;
+    const promise = new Promise((_, fail) => { reject = fail; });
+    return Object.assign(promise, { cancel: () => { cancel(); reject(); } });
+  });
+  render(<DesktopInput />);
+  for (const action of ["edit", "escape", "close"]) {
+    const editor = screen.getByRole("textbox");
+    fireEvent.change(editor, {target:{value:"原文"}});
+    fireEvent.keyDown(editor, {key:"Enter"});
+    expect(screen.getByText("正在生成…")).toBeVisible();
+    await act(async () => {
+      if (action === "edit") fireEvent.change(editor, {target:{value:"修订"}});
+      if (action === "escape") fireEvent.keyDown(editor, {key:"Escape"});
+      if (action === "close") events.get("input:close")!();
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect([...events.keys()].some(k => k.startsWith("write:"))).toBe(false);
+  }
+  expect(cancel).toHaveBeenCalledTimes(3);
 });

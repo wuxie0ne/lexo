@@ -11,7 +11,7 @@ import "./input.css";
 
 export interface InputProps {
   recent: string[];
-  generate(text: string, progress: (v: string) => void): Promise<string>;
+  generate(text: string, progress: (v: string) => void, signal: AbortSignal): Promise<string>;
   inspect(text: string, candidate?: boolean): void;
   onDraft?(text: string): void;
   suggest?(text: string): Promise<Word[]>;
@@ -29,10 +29,10 @@ export function InputWindow({
   const editor = useRef<HTMLTextAreaElement>(null);
   const selected = useRef<HTMLLIElement>(null);
   const composing = useRef(false);
-  const request = useRef(0);
+  const request = useRef<AbortController | null>(null);
   useEffect(
     () => () => {
-      request.current++;
+      request.current?.abort();
     },
     [],
   );
@@ -54,9 +54,10 @@ export function InputWindow({
     selected.current?.scrollIntoView?.({ block: "nearest" });
   }, [text, active, partial]);
 
+  const [ime, setIme] = useState(false);
   const [words, setWords] = useState<Word[]>([]);
   useEffect(() => {
-    if (!suggest || !draft.trim() || busy || browse >= 0) {
+    if (ime || !suggest || !draft.trim() || busy || browse >= 0) {
       setWords([]);
       return;
     }
@@ -76,10 +77,11 @@ export function InputWindow({
       active = false;
       clearTimeout(t);
     };
-  }, [draft, busy, browse, suggest]);
+  }, [draft, busy, browse, suggest, ime]);
 
   function reset(value: string) {
-    request.current++;
+    request.current?.abort();
+    setWords([]);
     setDraft(value);
     setBrowse(-1);
     setPartial("");
@@ -88,28 +90,33 @@ export function InputWindow({
   }
 
   async function submit() {
-    if (busy || !text.trim()) return;
-    const id = ++request.current;
+    if (busy || (request.current && !request.current.signal.aborted) || !text.trim()) return;
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
     setError("");
     setBusy("generating");
     setPartial("");
     try {
       const result = await generate(text, (v) => {
-        if (request.current === id) setPartial(v);
-      });
-      if (request.current !== id) return;
+        if (!signal.aborted) setPartial(v);
+      }, signal);
+      if (signal.aborted) return;
       if (!result?.trim()) throw Error();
       setBusy("saving");
       await close(text, result);
     } catch (e) {
-      if (request.current === id)
+      if (!signal.aborted)
         setError(
           String(e).includes("API 地址")
             ? "请在设置中配置翻译服务"
             : "生成失败，请重试",
         );
     } finally {
-      if (request.current === id) setBusy(null);
+      if (request.current === controller) {
+        request.current = null;
+        if (!signal.aborted) setBusy(null);
+      }
     }
   }
 
@@ -129,7 +136,9 @@ export function InputWindow({
     if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Escape") {
       e.preventDefault();
-      request.current++;
+      request.current?.abort();
+      setBusy(null);
+      setPartial("");
       const closing = close(draft);
       if (!closing) reset("");
     } else if (e.key === "Enter") {
@@ -169,9 +178,11 @@ export function InputWindow({
         aria-activedescendant={items[active] ? `option-${active}` : undefined}
         onCompositionStart={() => {
           composing.current = true;
+          setIme(true);
         }}
         onCompositionEnd={(e) => {
           composing.current = false;
+          setIme(false);
           onDraft?.(e.currentTarget.value);
         }}
         onChange={(e) => {

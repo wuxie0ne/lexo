@@ -5,5 +5,5 @@ export function recentTexts(previous: string[], draft: string, output?: string) 
 
 export function filterRecent(texts: string[], query: string) {
   const term = query.trim().toLowerCase();
-  return texts.filter(text => text.toLowerCase().includes(term));
+  return [...new Set(texts)].filter(text => text.toLowerCase().includes(term));
 }
