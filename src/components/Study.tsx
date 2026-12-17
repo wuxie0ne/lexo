@@ -120,6 +120,9 @@ export function Study({ english, translation, event = "", preview = false, terms
       if (article.current) scrollHost().scrollTop = stack[stack.length - 2].scroll ?? 0;
     });
   }
+  const normalized = page.text.trim().toLowerCase().replace(/\s+/g, " ");
+  const localTerm = terms.find(t => t.term === normalized && t.events.includes(event));
+  const kind = a?.kind ?? localTerm?.kind;
   const secondary = stack.length === 1 && translation && translation !== page.text ? translation : a?.meaning;
   const visual = a?.kind === "sentence" && grammar;
   return <article ref={article} className="study">
@@ -137,10 +140,10 @@ export function Study({ english, translation, event = "", preview = false, terms
       </div>
     </div>
     {loading ? <p role="status">解析中…</p> : !a && <button onClick={() => void analyze(page)}>{page.failed ? "解析失败，重试" : "查看解析"}</button>}
+    {(kind === "word" || kind === "expression") && <Familiarity kind={kind} word={page.text} status={statuses[normalized]} refresh={refresh} />}
     {a && <>
       {a.kind === "word" && <Phonics analysis={a} />}
       {(stack.length > 1 || a.meaning !== translation) && <p className="study-meaning">{a.meaning}</p>}
-      {(a.kind === "word" || a.kind === "expression") && <Familiarity kind={a.kind} word={page.text} status={statuses[page.text.toLowerCase()]} refresh={refresh} />}
       {a.kind === "sentence" && !!a.chunks?.length && <button onClick={() => setGrammar(!grammar)}>{grammar ? "查看意群" : "句法结构"}</button>}
       {!grammar && !!a.parts?.length && <section className="sense-list">
         <h3>{a.kind === "passage" ? "分句阅读" : "意群拆解"}</h3>

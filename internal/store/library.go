@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 
+	"github.com/wuxie0ne/english-learner/internal/assist"
 	"github.com/wuxie0ne/english-learner/internal/model"
 )
 
@@ -45,6 +47,29 @@ func (s *Store) Library() (Library, error) {
 	}
 	defer rows.Close()
 	counts := map[string]int{}
+	// Rebuild dictionary links from history so earlier offline queries work too.
+	// A later analysis may already have indexed the same term for this event.
+	type key struct{ kind, term string }
+	type entry struct {
+		term Term
+		seen map[string]bool
+	}
+	items := map[key]*entry{}
+	link := func(kind, term, event, status string) {
+		k := key{kind, term}
+		item := items[k]
+		if item == nil {
+			item = &entry{Term{Kind: kind, Term: term, Events: []string{}}, map[string]bool{}}
+			items[k] = item
+		}
+		if status != "" {
+			item.term.Status = status
+		}
+		if event != "" && !item.seen[event] {
+			item.seen[event] = true
+			item.term.Events = append(item.term.Events, event)
+		}
+	}
 	for rows.Next() {
 		var r Record
 		if err := rows.Scan(&r.Event, &r.Kind, &r.Source, &r.Result, &r.Created); err != nil {
@@ -53,7 +78,15 @@ func (s *Store) Library() (Library, error) {
 		r.English = r.Result
 		if r.Kind == "lookup" {
 			r.English = model.English(r.Source, r.Result)
-			counts[normalize(r.English)]++
+			term := normalize(r.English)
+			counts[term]++
+			if _, ok := assist.Exact(term); ok {
+				kind := "word"
+				if strings.Contains(term, " ") {
+					kind = "expression"
+				}
+				link(kind, term, r.Event, "")
+			}
 		}
 		lib.Records = append(lib.Records, r)
 	}
@@ -62,7 +95,7 @@ func (s *Store) Library() (Library, error) {
 	}
 	links, err := s.db.Query(`SELECT kind,term,coalesce(status,''),coalesce(event,'') FROM
   (SELECT kind,term FROM terms UNION SELECT kind,term FROM learning)
-  LEFT JOIN learning USING(kind,term) LEFT JOIN terms USING(kind,term) ORDER BY kind,term`)
+  LEFT JOIN learning USING(kind,term) LEFT JOIN terms USING(kind,term)`)
 	if err != nil {
 		return lib, err
 	}
@@ -73,17 +106,20 @@ func (s *Store) Library() (Library, error) {
 		if err := links.Scan(&t.Kind, &t.Term, &t.Status, &event); err != nil {
 			return lib, err
 		}
-		n := len(lib.Terms)
-		if n == 0 || lib.Terms[n-1].Term != t.Term || lib.Terms[n-1].Kind != t.Kind {
-			t.Suggested = counts[t.Term] >= 2 && t.Status == ""
-			t.Events = []string{}
-			lib.Terms = append(lib.Terms, t)
-		}
-		if event != "" {
-			item := &lib.Terms[len(lib.Terms)-1]
-			item.Events = append(item.Events, event)
-		}
+		link(t.Kind, t.Term, event, t.Status)
 	}
+	for _, item := range items {
+		t := item.term
+		t.Suggested = counts[t.Term] >= 2 && t.Status == ""
+		lib.Terms = append(lib.Terms, t)
+	}
+	sort.Slice(lib.Terms, func(i, j int) bool {
+		a, b := lib.Terms[i], lib.Terms[j]
+		if a.Kind != b.Kind {
+			return a.Kind < b.Kind
+		}
+		return a.Term < b.Term
+	})
 	return lib, links.Err()
 }
 

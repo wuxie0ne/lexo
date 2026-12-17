@@ -80,3 +80,36 @@ func TestLearning(t *testing.T) {
 		t.Fatal("unexpected automatic analysis")
 	}
 }
+
+func TestOfflineLookupLinks(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, text := range []string{" Confirm ", "confirm", "make sure", "Please confirm."} {
+		must(s.SaveLookup(string(rune('a'+id)), text, "确认"))
+	}
+	// The same word can be indexed again during full analysis.
+	_, err = s.db.Exec("INSERT INTO terms VALUES('a','word','confirm')")
+	must(err)
+	lib, err := s.Library()
+	must(err)
+	if len(lib.Terms) != 2 || lib.Terms[0].Kind != "expression" || lib.Terms[1].Status != "" ||
+		!lib.Terms[1].Suggested || len(lib.Terms[1].Events) != 2 {
+		t.Fatal(lib)
+	}
+	must(s.Learn("word", "Confirm", "review"))
+	must(s.Delete("a"))
+	lib, err = s.Library()
+	must(err)
+	if w := lib.Terms[1]; w.Status != "review" || w.Suggested || len(w.Events) != 1 || w.Events[0] != "b" {
+		t.Fatal(w)
+	}
+}

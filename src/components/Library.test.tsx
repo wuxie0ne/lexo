@@ -230,3 +230,19 @@ it("shows missing Mac access on startup and rechecks after returning from system
   fireEvent.focus(window);
   await waitFor(() => expect(open).not.toBeInTheDocument());
 });
+
+it("lets a dictionary user mark a word and revisit its definition without analysis", async () => {
+  const entry = {event:"q", english:"Confirm", source:"Confirm", result:"确认", created:1, kind:"lookup"};
+  const term = {term:"confirm", kind:"word", status:"", events:["q"], suggested:false};
+  api.mockImplementation(async name => name === "Library" ? {records:[entry], terms:[term]} : undefined);
+  render(<Workspace />);
+  fireEvent.click(await screen.findByText("确认"));
+  const select = screen.getByLabelText("Confirm 熟悉度");
+  await act(async () => fireEvent.change(select, {target:{value:"review"}}));
+  expect(api).toHaveBeenCalledWith("Learn", "word", "Confirm", "review");
+  fireEvent.click(screen.getByRole("button", {name:"词汇"}));
+  fireEvent.click(screen.getByText("confirm"));
+  expect(screen.getByText("确认")).toBeVisible();
+  expect(screen.getByText("复制英文")).toBeVisible();
+  expect(api.mock.calls.some(([name]) => name === "Analyze")).toBe(false);
+});

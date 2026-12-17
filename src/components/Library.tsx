@@ -93,7 +93,10 @@ export function Insight() {
     setQuery(q); setAnswer(""); setFailed(false);
     try {
       const result = await shell<string>("Lookup", q);
-      if (latest.current === q.id) setAnswer(result);
+      if (latest.current === q.id) {
+        setAnswer(result);
+        if (q.lookup) void refresh();
+      }
     } catch {
       if (latest.current === q.id) setFailed(true);
     }
@@ -161,12 +164,14 @@ export function Workspace() {
   function emptyHint() {
     if (hasResults) return "选择左侧内容";
     if (filter.trim()) return "没有匹配的结果，请尝试其他关键词。";
-    if (tab === "word") return "暂无词汇。解析英文后，相关词汇会显示在这里。";
+    if (tab === "word") return "暂无词汇。查询英文单词后，可以在这里复习。";
     if (tab === "expression") return "暂无表达。解析英文后，相关表达会显示在这里。";
-    return "在设置中配置模型，完成查询或输出后，这里将显示你的语料。";
+    return "打开快捷输入框，输入英文单词，按 Ctrl 或 Cmd 加回车即可离线查词。";
   }
   const entry = tab === "history" ? history.find(r => r.event === id) : undefined;
   const item = list.find(t => t.term === id);
+  const contexts = item ? records.filter(r => item.events.includes(r.event)) : [];
+  const lookup = contexts.find(r => r.kind === "lookup" && r.english.trim().toLowerCase() === item?.term);
   function select(next: Tab, selected = "") {
     if (next === "settings") setOpenedSettings(true);
     setTab(next); setId(selected); setFilter(""); setMessage("");
@@ -204,6 +209,7 @@ export function Workspace() {
         </> : item ? <>
           <div className="study">
             <h2>{item.term}</h2>
+            {lookup && <p>{isChinese(lookup.source) ? lookup.source : lookup.result}</p>}
             <div className="study-actions">
               <Play key={item.term} text={item.term} />
               <CopyButton text={item.term} label="复制英文" />
@@ -212,7 +218,7 @@ export function Workspace() {
           <Familiarity kind={item.kind} word={item.term} status={item.status} refresh={refresh} />
           {item.suggested && <button onClick={() => void shell("Learn",item.kind,item.term,"review").then(refresh).catch(() => setMessage("添加失败"))}>加入学习</button>}
           <h3>我的语境</h3>
-          {records.filter(r => item.events.includes(r.event)).map(r =>
+          {contexts.map(r =>
             <button className="context-row" key={r.event} onClick={() => select("history",r.event)}>{r.english}</button>)}
         </> : !error && <p role="status">{emptyHint()}</p>}
       </main>
