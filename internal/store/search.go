@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"github.com/wuxie0ne/english-learner/internal/assist"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -194,6 +195,49 @@ func (s *Store) Hints(left, right, exclude string, previous ...string) (Hints, e
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
 	for _, v := range hits[:min(3, len(hits))] {
 		h.Lines = append(h.Lines, v.text)
+	}
+	// A short prefix can have hundreds of matches. A word in the target or
+	// after the same phrase in history may never reach the dictionary top three.
+	if len(q) >= 2 {
+		promote := func(sentence string, target bool) bool {
+			best, priority := "", 0
+			words := token.FindAllString(strings.ToLower(sentence), -1)
+			for i, w := range words {
+				if w == q || !strings.HasPrefix(w, q) {
+					continue
+				}
+				score := 0
+				if target {
+					score++
+				}
+				if i > 0 && len(prev) > 0 && words[i-1] == prev[len(prev)-1] {
+					score += 2
+				}
+				if i+1 < len(words) && len(next) > 0 && words[i+1] == next[0] {
+					score += 2
+				}
+				if score > priority {
+					if _, ok := assist.Exact(w); ok {
+						best, priority = w, score
+					}
+				}
+			}
+			if best == "" {
+				return false
+			}
+			w, _ := assist.Exact(best)
+			pos := 0
+			if len(h.Words) > 0 && h.Words[0].Text == q {
+				pos++
+			}
+			h.Words = slices.DeleteFunc(h.Words, func(v assist.Word) bool { return v.Text == best })
+			h.Words = slices.Insert(h.Words, pos, w)
+			h.Words = h.Words[:min(3, len(h.Words))]
+			return true
+		}
+		if !promote(exclude, true) && len(h.Lines) > 0 {
+			promote(h.Lines[0], false)
+		}
 	}
 	// Use the best sentence to disambiguate similar spellings mid-edit.
 	if len(h.Words) > 1 && (len(h.Lines) > 0 || exclude != "") {

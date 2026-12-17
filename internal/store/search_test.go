@@ -121,3 +121,32 @@ func TestExactHintStaysFirstWithTarget(t *testing.T) {
 		t.Fatal(h.Words, err)
 	}
 }
+
+func TestPersonalPrefixOutsideDictionaryTopThree(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err = s.SaveLookup("x", "Please configure the network.", "请配置网络。"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ left, right, target, want string }{
+		{"please co", "", "", "configure"},
+		{"co", " the network", "", "configure"},
+		{"please co", "", "Please confirm the date.", "confirm"},
+		{"please con", "", "Consider this. Please configure it.", "configure"},
+	} {
+		h, err := s.Hints(c.left, c.right, c.target)
+		if err != nil || len(h.Words) != 3 {
+			t.Fatal(c, err, h)
+		}
+		i := 0
+		if h.Words[0].Text == "co" || h.Words[0].Text == "con" {
+			i++
+		}
+		if h.Words[i].Text != c.want {
+			t.Fatal(c, h.Words)
+		}
+	}
+}

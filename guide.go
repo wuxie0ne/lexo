@@ -163,6 +163,7 @@ func (s *ShellService) ShowTranslation(id, source, text string) error {
 	s.state.Lock()
 	s.state.sample = nil
 	s.state.view = Guide{English: text, Source: source}
+	s.state.revision++
 	s.state.epoch++
 	s.state.Unlock()
 	s.renderGuide()
@@ -207,17 +208,23 @@ var rightWords = regexp.MustCompile("^[A-Za-z ,’'-]*")
 
 func (s *ShellService) follow(done <-chan struct{}) {
 	_ = assist.Suggest("hello")
-	timer := time.NewTicker(85 * time.Millisecond)
+	const active = 85 * time.Millisecond
+	timer := time.NewTimer(active)
+	interval := active
+	unchanged := 0
 	defer timer.Stop()
 	var oldL, oldR string
 	var oldRevision int
 	var last time.Time
 	for {
+		timer.Reset(interval)
 		select {
 		case <-done:
 			return
 		case <-timer.C:
 		}
+		// Schedule the next poll after the previous one so a slow editor
+		// cannot cause a continuous queue of accessibility requests.
 		s.state.Lock()
 		testing := time.Now().Before(s.state.testUntil)
 		if s.state.sample != nil && time.Now().After(s.state.sampleUntil) {
@@ -231,6 +238,8 @@ func (s *ShellService) follow(done <-chan struct{}) {
 		list, epoch, exclude := s.state.allow, s.state.epoch, s.state.view.English
 		s.state.Unlock()
 		if list == nil {
+			interval = 300 * time.Millisecond
+			unchanged = 0
 			oldL = ""
 			oldR = ""
 			continue
@@ -240,6 +249,7 @@ func (s *ShellService) follow(done <-chan struct{}) {
 			// DismissGuide intentionally suppresses the old suggestion until input changes.
 			oldL, oldR = "", ""
 			oldRevision = revision
+			unchanged = 0
 		}
 		left, right, status := readCaret(list)
 		left, right = leftWords.FindString(left), rightWords.FindString(right)
@@ -256,7 +266,12 @@ func (s *ShellService) follow(done <-chan struct{}) {
 		if strings.TrimSpace(left) == "" && exclude == "" {
 			right = ""
 		}
+		interval = active
 		if oldL == left && oldR == right {
+			unchanged++
+			if unchanged >= 24 && !testing {
+				interval = 200 * time.Millisecond
+			}
 			if last.IsZero() || time.Since(last) < 8*time.Second || exclude != "" {
 				continue
 			}
@@ -264,6 +279,7 @@ func (s *ShellService) follow(done <-chan struct{}) {
 			left = ""
 			right = ""
 		} else {
+			unchanged = 0
 			oldL, oldR = left, right
 			last = time.Now()
 		}
