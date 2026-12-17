@@ -151,7 +151,8 @@ func checkGuide(s *ShellService, painted <-chan struct{}) error {
 		return pid == uint32(editor.Process.Pid)
 	}
 	s.state.Lock()
-	s.state.allow = func(name string) bool { return strings.EqualFold(name, filepath.Base(os.Args[0])) && focused() }
+	allow := func(name string) bool { return strings.EqualFold(name, filepath.Base(os.Args[0])) && focused() }
+	s.state.allow = allow
 	s.state.Unlock()
 	done := make(chan struct{})
 	stopped := make(chan struct{})
@@ -175,7 +176,22 @@ func checkGuide(s *ShellService, painted <-chan struct{}) error {
 			if !w32.IsWindowVisible(w32.HWND(uintptr(s.guide.NativeWindow()))) {
 				return fmt.Errorf("guide HWND hidden")
 			}
+			if !strings.Contains(s.GuideTestStatus(), "外部输入联想已渲染") {
+				return fmt.Errorf("live frame not acknowledged: %s", s.GuideTestStatus())
+			}
 			fmt.Println("Native EDIT -> UI Automation -> confirm + missing r rendered; editor retains focus")
+			s.configure(nil)
+			if s.guide.IsVisible() {
+				return fmt.Errorf("pause left the guide visible")
+			}
+			s.configure(allow)
+			for !s.guide.IsVisible() && ctx.Err() == nil {
+				time.Sleep(50 * time.Millisecond)
+			}
+			if !s.guide.IsVisible() || s.CurrentGuide().Hints.Left != "please confi" || !focused() {
+				return fmt.Errorf("resume failed on unchanged input: %s", s.GuideTestStatus())
+			}
+			fmt.Println("Pause and immediate resume restored suggestions without another keystroke")
 			return nil
 		case <-time.After(150 * time.Millisecond):
 		}

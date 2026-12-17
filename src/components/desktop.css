@@ -274,3 +274,13 @@ html:has(.workspace, .insight), body:has(.workspace, .insight) {
   .study section button.speak:focus-visible,
   .study section button.speak[aria-pressed="true"] { opacity:1; }
 }
+
+.guide-permission {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 14px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+}
+.guide-permission p { margin: 0 0 8px; line-height: 1.6; }

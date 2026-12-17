@@ -114,7 +114,9 @@ it("records a shortcut, cancels invalid input, reports conflicts and resets", as
   fireEvent.keyDown(key,{key:"Escape"});
   expect(key).toHaveTextContent("Ctrl+Shift+L");
   fireEvent.click(key);
-  fireEvent.keyDown(key,{key:"J",code:"KeyJ",ctrlKey:true,shiftKey:true});
+  // A WebKit mouse click can leave focus outside the button.
+  expect(key).toHaveFocus();
+  fireEvent.keyDown(document.activeElement!,{key:"J",code:"KeyJ",ctrlKey:true,shiftKey:true});
   expect(key).toHaveTextContent("Ctrl+Shift+J");
   fireEvent.click(screen.getByText("保存设置"));
   expect(await screen.findByRole("alert")).toHaveTextContent("被占用");
@@ -211,4 +213,20 @@ it("tests the guide without changing settings or requiring the translation servi
   expect(await screen.findByText(/测试词已渲染/)).toBeInTheDocument();
   expect(api).toHaveBeenCalledWith("TestGuide");
   expect(api).not.toHaveBeenCalledWith("SaveSettings",expect.anything());
+});
+
+it("shows missing Mac access on startup and rechecks after returning from system settings", async () => {
+  vi.stubGlobal("navigator", { platform: "MacIntel" });
+  let reason = "尚未获得辅助功能权限";
+  api.mockImplementation(async method => {
+    if (method === "Library") return {records: [], terms: []};
+    if (method === "GuidePermission") return reason;
+  });
+  render(<Workspace />);
+  const open = await screen.findByText("打开辅助功能设置");
+  fireEvent.click(open);
+  expect(api).toHaveBeenCalledWith("OpenGuidePermissions");
+  reason = "";
+  fireEvent.focus(window);
+  await waitFor(() => expect(open).not.toBeInTheDocument());
 });

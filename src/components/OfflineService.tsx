@@ -116,8 +116,7 @@ export function OfflineService({
         {mode === "official"
           ? "从 PyPI、Astral、Hugging Face 和 GitHub 下载。"
           : "南京大学镜像提供 Python 环境和依赖，ModelScope 提供翻译模型，gh-proxy.com 加速 Kokoro 下载。"}
-        首次安装需下载运行环境和约 356 MiB
-        模型。下载源仅影响安装，已校验的文件会复用。
+        首次安装需下载运行环境和模型。模型在 macOS 上约 403 MiB，在 Windows 上约 356 MiB。下载源仅影响安装，已校验的文件会复用。
       </p>
       <label>
         翻译来源

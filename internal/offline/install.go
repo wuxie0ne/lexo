@@ -25,6 +25,26 @@ type resource struct {
 	Size      int64
 }
 
+func (s *Service) modelAssets() (map[string]resource, error) {
+	manifest, err := resources.ReadFile("assets.json")
+	if err != nil {
+		return nil, err
+	}
+	var assets map[string]resource
+	if err := json.Unmarshal(manifest, &assets); err != nil {
+		return nil, err
+	}
+	if _, ok := assets[s.speechModel]; !ok {
+		return nil, fmt.Errorf("缺少语音模型配置 %s", s.speechModel)
+	}
+	for name := range assets {
+		if strings.HasPrefix(name, "kokoro-") && name != s.speechModel {
+			delete(assets, name)
+		}
+	}
+	return assets, nil
+}
+
 var wheels = map[string]resource{
 	"darwin/arm64":  {"https://files.pythonhosted.org/packages/03/31/eaf2a50ef5d8a1f82ba4f3563735f38f080ff3fdf34760e27a1df5d8a409/uv-0.13.13-py3-none-macosx_11_0_arm64.whl", "c2fb77e3002ee32e993f964a0f5edb2df289bf4e20ca0cc4f0b82e0668910c02", 14883579},
 	"windows/arm64": {"https://files.pythonhosted.org/packages/d1/c1/6c34f305d24ad902bf4307b00d1002205dbd08f59fc04dbe82ddd705b229/uv-0.13.13-py3-none-win_arm64.whl", "126fb0b32079248bd3973834a04600d1c36e9c4dc7b8f8234922f604bb602caa", 16000942},
@@ -183,9 +203,8 @@ func (s *Service) setup(ctx context.Context, mode sourceMode, details *outputTai
 	if err = run("安装离线推理组件", "pip", "install", "--python", s.python(), "--only-binary", ":all:", "--require-hashes", "-r", "deps.txt"); err != nil {
 		return err
 	}
-	manifest, _ := resources.ReadFile("assets.json")
-	var assets map[string]resource
-	if err = json.Unmarshal(manifest, &assets); err != nil {
+	assets, err := s.modelAssets()
+	if err != nil {
 		return err
 	}
 	var keys []string

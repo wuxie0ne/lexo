@@ -27,6 +27,7 @@ type Status struct {
 }
 type Service struct {
 	root         string
+	speechModel  string
 	mu           sync.Mutex
 	busy, failed bool
 	message      string
@@ -41,7 +42,18 @@ type Service struct {
 	stderr       outputTail
 }
 
-func New(root string) *Service             { return &Service{root: root, gate: make(chan struct{}, 1)} }
+// macOS pins ONNX Runtime 1.23.2, which lacks the INT8 model's ConvInteger kernel.
+func speechModelFor(goos string) string {
+	if goos == "darwin" {
+		return "kokoro-v1.0.fp16.onnx"
+	}
+	return "kokoro-v1.0.int8.onnx"
+}
+
+func New(root string) *Service {
+	return &Service{root: root, speechModel: speechModelFor(runtime.GOOS), gate: make(chan struct{}, 1)}
+}
+
 func (s *Service) path(p ...string) string { return filepath.Join(s.root, filepath.Join(p...)) }
 
 // Keep installed x64 environments intact. Both architectures share pinned models.
@@ -62,7 +74,8 @@ func (s *Service) Status() Status {
 	defer s.mu.Unlock()
 	_, a := os.Stat(s.runtimePath("ready-v1"))
 	_, b := os.Stat(s.python())
-	st := Status{Installed: a == nil && b == nil, Busy: s.busy, Message: s.message}
+	_, modelErr := os.Stat(s.path(s.speechModel))
+	st := Status{Installed: a == nil && b == nil && modelErr == nil, Busy: s.busy, Message: s.message}
 	if !s.busy && (s.message == "" || s.failed) {
 		if info, err := os.Stat(s.LogPath()); err == nil && info.Mode().IsRegular() {
 			st.LogPath = s.LogPath()
@@ -112,7 +125,7 @@ func (s *Service) start(probe bool) error {
 	if probe {
 		args = append(args, "-X", "faulthandler")
 	}
-	cmd := exec.Command(s.python(), append(args, "-c", worker, s.root)...)
+	cmd := exec.Command(s.python(), append(args, "-c", worker, s.root, s.speechModel)...)
 	hide(cmd)
 	cmd.Dir = s.root
 	if probe {

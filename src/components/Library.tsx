@@ -1,7 +1,7 @@
 import { Events, Window as NativeWindow } from "@wailsio/runtime";
 import { useEffect, useRef, useState } from "react";
 import { shell } from "../api/lexo";
-import { Preferences } from "./Preferences";
+import { GuidePermissionNotice, Preferences } from "./Preferences";
 import { Familiarity, Study, type Term } from "./Study";
 
 interface Query { pinned?: boolean; id: string; session: string; text: string; lookup: boolean }
@@ -191,6 +191,7 @@ export function Workspace() {
             {t.term}<small>{t.events.length} 条语境 {t.suggested ? "· 建议学习" : ""}</small></button>)}
       </aside>
       <main className="lexo-panel">
+        <GuidePermissionNotice />
         {(error || message) && <p role="alert">{message || "加载失败"}</p>}
         {entry ? <>
           <small>{entry.kind === "lookup" ? "查询" : entry.kind==="translation"?"翻译":"输出"} · {new Date(entry.created * 1000).toLocaleString()}</small>

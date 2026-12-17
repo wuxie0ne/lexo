@@ -19,8 +19,8 @@ func powershell(ctx context.Context, script string) *exec.Cmd {
 	configureSpeechProcess(cmd)
 	return cmd
 }
-func Voices() []string {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+func Voices(parent context.Context) []string {
+	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	defer cancel()
 	var cmd *exec.Cmd
 	if runtime.GOOS == "darwin" {
@@ -53,6 +53,19 @@ func Voices() []string {
 type Player struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc
+	closed bool
+	active sync.WaitGroup
+}
+
+// Close stops playback and waits for any outstanding child processes to exit.
+func (p *Player) Close() {
+	p.mu.Lock()
+	p.closed = true
+	if p.cancel != nil {
+		p.cancel()
+	}
+	p.mu.Unlock()
+	p.active.Wait()
 }
 
 func (p *Player) Stop() {
@@ -89,6 +102,12 @@ func (p *Player) Play(text, voice string, rate float64, repeat bool) error {
 }
 func (p *Player) run(repeat bool, speak func(context.Context) error) error {
 	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return context.Canceled
+	}
+	p.active.Add(1)
+	defer p.active.Done()
 	if p.cancel != nil {
 		p.cancel()
 	}

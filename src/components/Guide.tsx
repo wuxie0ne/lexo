@@ -14,6 +14,7 @@ export type Word = {
 };
 type GuideView = {
   TestID?: number;
+  LiveID?: number;
   English: string;
   Source: string;
   Hints: {
@@ -151,11 +152,15 @@ export function Guide() {
     };
   }, []);
   useEffect(() => {
-    const id = view?.TestID;
+    const id = view?.TestID || view?.LiveID;
     if (!id) return;
-    const frame = requestAnimationFrame(() => void shell("GuidePainted", id));
+    const frame = requestAnimationFrame(() => {
+      if (document.visibilityState === "visible") {
+        void shell(view?.LiveID ? "GuideLivePainted" : "GuidePainted", id);
+      }
+    });
     return () => cancelAnimationFrame(frame);
-  }, [view?.TestID]);
+  }, [view?.TestID, view?.LiveID]);
   useEffect(() => {
     setDetail(0);
     const a = setTimeout(() => setDetail(1), 800),

@@ -100,7 +100,7 @@ def translate(pair, text):
 @lru_cache(maxsize=1)
 def voice():
     from kokoro_onnx import Kokoro
-    return Kokoro(str(ROOT / "kokoro-v1.0.int8.onnx"), str(ROOT / "voices-v1.0.bin"))
+    return Kokoro(str(ROOT / sys.argv[2]), str(ROOT / "voices-v1.0.bin"))
 
 
 def run(data):

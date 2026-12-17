@@ -61,3 +61,8 @@ func present(w *application.WebviewWindow) {
 	user32.NewProc("SetWindowLongPtrW").Call(h, exStyle, style|0x08000000)
 	w.Show()
 }
+
+// UI Automation is available without a system permission prompt. Elevated
+// applications can still deny access and are reported by readCaret.
+func guidePermission() string { return "" }
+func requestGuidePermission() {}

@@ -9,24 +9,30 @@ import (
 	"testing"
 )
 
-func TestProbeFailureReport(t *testing.T) {
+func serviceWithPython(t *testing.T) *Service {
+	t.Helper()
 	python, err := exec.Command("python3", "-I", "-c", "import sys; print(sys.executable)").Output()
 	if err != nil {
 		t.Skip("requires python3")
 	}
 	s := New(t.TempDir())
-	defer s.Close()
+	t.Cleanup(s.Close)
 	if err := os.MkdirAll(filepath.Dir(s.python()), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(strings.TrimSpace(string(python)), s.python()); err != nil {
 		t.Skip(err)
 	}
+	return s
+}
+
+func TestProbeFailureReport(t *testing.T) {
+	s := serviceWithPython(t)
 	// Run the actual embedded worker with a deliberately missing dependency.
 	original := worker
 	t.Cleanup(func() { worker = original })
 	worker = strings.Replace(worker, "import numpy as np", "import lexo_missing_dependency as np", 1)
-	err = s.selfTest(t.Context())
+	err := s.selfTest(t.Context())
 	s.stop()
 	if err == nil {
 		t.Fatal("unexpected success")
@@ -68,5 +74,20 @@ func TestReportCannotBeSaved(t *testing.T) {
 	msg, ok := s.failure(auto, "安装", errors.New("permission denied"), nil)
 	if ok || !strings.Contains(msg, "permission denied") || !strings.Contains(msg, "无法保存错误日志") || s.Status().LogPath != "" {
 		t.Fatal(msg, string(s.stderr))
+	}
+}
+
+func TestCloseReapsOfflineWorker(t *testing.T) {
+	s := serviceWithPython(t)
+	if err := s.start(false); err != nil {
+		t.Fatal(err)
+	}
+	cmd := s.proc
+	s.Close()
+	if cmd.ProcessState == nil || s.proc != nil {
+		t.Fatal("offline worker not reaped")
+	}
+	if _, err := s.request(t.Context(), "speech", "Hello", 1, true); err == nil || s.proc != nil {
+		t.Fatal("worker restarted after shutdown")
 	}
 }

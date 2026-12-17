@@ -37,3 +37,25 @@ func TestSwitchAndStop(t *testing.T) {
 		t.Fatal(calls, err)
 	}
 }
+
+func TestCloseWaitsForPlaybackAndRejectsNewRequests(t *testing.T) {
+	var p Player
+	started := make(chan struct{})
+	stopped := make(chan struct{})
+	go p.run(true, func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		close(stopped)
+		return ctx.Err()
+	})
+	<-started
+	p.Close()
+	select {
+	case <-stopped:
+	default:
+		t.Fatal("Close returned before playback finished")
+	}
+	if err := p.run(false, func(context.Context) error { t.Fatal("started playback after shutdown"); return nil }); err != context.Canceled {
+		t.Fatal(err)
+	}
+}

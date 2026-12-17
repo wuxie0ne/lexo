@@ -54,9 +54,14 @@ func main() {
 	var tray desktopTray
 	app := application.New(application.Options{Name: "Lexo", Icon: trayIcon, Assets: application.AssetOptions{Handler: application.AssetFileServerFS(frontend)}, Windows: tray.options()})
 	shell := &ShellService{db: db, app: app, local: offline.New(filepath.Join(dir, "Lexo", "offline-v1"))}
-	defer shell.local.Close()
+	// macOS can terminate through AppKit without returning from app.Run.
+	shutdown := sync.OnceFunc(func() {
+		shell.player.Close()
+		shell.local.Close()
+	})
+	app.OnShutdown(shutdown)
+	defer shutdown()
 	app.RegisterService(application.NewService(shell))
-	defer shell.player.Stop()
 	shell.workspace = app.Window.NewWithOptions(application.WebviewWindowOptions{Name: "workspace", BackgroundType: application.BackgroundTypeTranslucent, Windows: application.WindowsWindow{BackdropType: application.Acrylic}, Mac: application.MacWindow{Backdrop: application.MacBackdropTranslucent}, Title: "Lexo", URL: "/?window=workspace", Width: 980, Height: 680, MinWidth: 640, MinHeight: 480})
 	shell.guide = floating(app, "guide", 470, 230)
 	done := make(chan struct{})
@@ -100,6 +105,7 @@ func main() {
 		shell.state.Lock()
 		shell.state.allow, _ = cfg.FollowRule()
 		shell.state.Unlock()
+		shell.ensureGuidePermission()
 		go shell.follow(done)
 		if shell.bind(cfg.Hotkey) != nil {
 			shell.workspace.DispatchWailsEvent(&application.CustomEvent{Name: "hotkey:error"})
@@ -145,6 +151,9 @@ func floating(app *application.App, name string, width, height int) *application
 	opts.BackgroundType = application.BackgroundTypeTranslucent
 	opts.Windows.BackdropType = application.Acrylic
 	opts.Mac.Backdrop = application.MacBackdropTranslucent
+	if name == "guide" {
+		opts.Mac.CollectionBehavior = application.MacWindowCollectionBehaviorCanJoinAllSpaces | application.MacWindowCollectionBehaviorFullScreenAuxiliary
+	}
 	if name == "insight" || name == "guide" {
 		opts.Mac.WindowClass = application.MacWindowClassPanel
 		opts.Mac.PanelPreferences.NonActivating = true
@@ -152,7 +161,7 @@ func floating(app *application.App, name string, width, height int) *application
 	return app.Window.NewWithOptions(opts)
 }
 
-func (s *ShellService) Voices() []string { return speech.Voices() }
+func (s *ShellService) Voices() []string { return speech.Voices(s.app.Context()) }
 func (s *ShellService) Speak(text string, repeat bool) error {
 	cfg, err := s.Settings()
 	if err != nil {
@@ -233,12 +242,13 @@ func (s *ShellService) SaveDraft(session, text string) error {
 func (s *ShellService) HideInput() {
 	application.InvokeSync(func() {
 		// A click outside must keep focus where the user put it.
-		restore := s.input.IsFocused()
-		s.input.Hide()
-		s.dismissInsight()
-		if restore {
+		// Hiding the active input can activate Insight or Workspace. Return
+		// focus while Lexo still owns it, before hiding either window.
+		if s.input.IsFocused() {
 			s.original.restore()
 		}
+		s.dismissInsight()
+		s.input.Hide()
 		s.original.release()
 		s.original = target{}
 	})

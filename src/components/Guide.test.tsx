@@ -40,3 +40,19 @@ it("keeps three suggestions for an exact match with a pinned sentence", async ()
   expect(Array.from(view.container.querySelectorAll(".hint button"), b => b.textContent))
     .toEqual(["confirm", "confirmation", "confirmed"]);
 });
+
+it("acknowledges real input separately from a preview", async () => {
+  vi.stubGlobal("requestAnimationFrame", (fn: () => void) => { fn(); return 1; });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  const api = vi.mocked(shell);
+  api.mockResolvedValueOnce({
+    LiveID: 4, English: "", Source: "",
+    Hints: { Left: "conf", Right: "", Lines: [], Words: [
+      { Text: "confirm", Base: "confirm", Meaning: "", IPA: "", Phones: "" },
+    ] },
+  });
+  render(<Guide />);
+  await screen.findByText("本地联想");
+  expect(api).toHaveBeenCalledWith("GuideLivePainted", 4);
+  expect(api).not.toHaveBeenCalledWith("GuidePainted", 4);
+});

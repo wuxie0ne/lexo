@@ -13,8 +13,9 @@ import (
 )
 
 const (
-	trayCallback = w32.WM_APP + 0x451
-	trayRetry    = trayCallback + 1
+	trayCallback   = w32.WM_APP + 0x451
+	trayRetry      = trayCallback + 1
+	trayMenuClosed = trayCallback + 2
 )
 
 // The workspace stays alive when hidden and receives TaskbarCreated broadcasts.
@@ -25,6 +26,8 @@ type desktopTray struct {
 	guid           windows.GUID
 	icon           w32.HICON
 	actions        []trayAction
+	menuOpen       bool
+	selected       func()
 	activate       func()
 	registration   tray.Registration
 	retry          *time.Timer
@@ -122,6 +125,9 @@ func (t *desktopTray) intercept(hwnd uintptr, msg uint32, _ uintptr, lParam uint
 			t.openMenu()
 		}
 		return 0, true
+	case trayMenuClosed:
+		t.finishMenu()
+		return 0, true
 	case trayRetry:
 		t.ensure()
 		return 0, true
@@ -136,6 +142,12 @@ func (t *desktopTray) intercept(hwnd uintptr, msg uint32, _ uintptr, lParam uint
 }
 
 func (t *desktopTray) openMenu() {
+	// A single right click can send both WM_RBUTTONUP and WM_CONTEXTMENU.
+	// TrackPopupMenu runs its own message loop. Keep duplicate notifications
+	// out of it and dispatch the selected action only back in the outer loop.
+	if t.menuOpen {
+		return
+	}
 	x, y, ok := w32.GetCursorPos()
 	if !ok {
 		return
@@ -152,13 +164,23 @@ func (t *desktopTray) openMenu() {
 			m.Append(0, uintptr(i+1), item.label)
 		}
 	}
+	t.menuOpen = true
 	w32.SetForegroundWindow(t.hwnd)
 	id := w32.TrackPopupMenuCommand(w32.HMENU(m), w32.TPM_RIGHTBUTTON, int32(x), int32(y), t.hwnd, nil)
-	w32.PostMessage(t.hwnd, w32.WM_NULL, 0, 0)
 	if id > 0 && id <= uintptr(len(t.actions)) {
-		if action := t.actions[id-1].run; action != nil {
-			go action()
-		}
+		t.selected = t.actions[id-1].run
+	}
+	if !w32.PostMessage(t.hwnd, trayMenuClosed, 0, 0) {
+		t.finishMenu()
+	}
+}
+
+func (t *desktopTray) finishMenu() {
+	action := t.selected
+	t.selected = nil
+	t.menuOpen = false
+	if action != nil {
+		go action()
 	}
 }
 

@@ -43,7 +43,12 @@ function Shortcut({value, change}: {value: string; change: (key: string) => void
     </p></div>
     <div className="shortcut-actions">
       <button type="button" aria-label="全局快捷键" aria-describedby="shortcut-help"
-        aria-pressed={recording} onClick={() => recording ? stop() : setRecording(true)}
+        aria-pressed={recording} onClick={e => {
+          if (recording) return stop();
+          // WebKit may leave keyboard focus elsewhere after a mouse click.
+          e.currentTarget.focus();
+          setRecording(true);
+        }}
         onBlur={stop} onKeyDown={record}>
         {recording ? "请按组合键…" : displayKey(value)}
       </button>
@@ -51,6 +56,41 @@ function Shortcut({value, change}: {value: string; change: (key: string) => void
         onClick={() => change(defaultKey)}>恢复默认</button>
     </div>
   </section>;
+}
+
+export function GuidePermissionNotice() {
+  const [reason, setReason] = useState("");
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!/Mac/.test(navigator.platform)) return;
+    let active = true;
+    let generation = 0;
+    async function check() {
+      const id = ++generation;
+      try {
+        const message = await shell<string>("GuidePermission");
+        if (active && id === generation) setReason(message);
+      } catch {
+        if (active && id === generation) setReason("无法检查辅助功能权限");
+      }
+    }
+    void check();
+    window.addEventListener("focus", check);
+    const timer = window.setInterval(check, 2500);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", check);
+      window.clearInterval(timer);
+    };
+  }, []);
+  if (!reason) return null;
+  return <div role="status" className="guide-permission">
+    <p>本地联想暂不可用 · {reason}。请在系统设置中允许当前的 Lexo，授权后会自动重试。</p>
+    <button type="button" onClick={() => {
+      void shell("OpenGuidePermissions").catch(() => setFailed(true));
+    }}>打开辅助功能设置</button>
+    {failed && <p>请打开系统设置 → 隐私与安全性 → 辅助功能。</p>}
+  </div>;
 }
 
 function GuideTest() {
@@ -192,6 +232,7 @@ export function Preferences({hidden = false}: {hidden?: boolean}) {
           </section>
           <section>
             <h2>本地联想</h2>
+            {mac && !hidden && <GuidePermissionNotice />}
             <GuideTest />
             <label>跟随范围<select value={data.followMode||(data.follow?"list":"all")} onChange={e=>edit({followMode:e.target.value})}>
               <option value="all">全部应用（可排除）</option>

@@ -19,18 +19,21 @@ type Guide struct {
 	English, Source string
 	Hints           store.Hints
 	TestID          int
+	LiveID          int
 }
 type guideState struct {
 	sync.Mutex
 	view        Guide
 	allow       model.FollowRule
 	epoch       int
-	placed      bool
+	revision    int
+	placedOn    string
 	sample      *Guide
 	testUntil   time.Time
 	sampleUntil time.Time
 	testID      int
 	painted     bool
+	livePainted bool
 	status      string
 	matched     string
 }
@@ -58,12 +61,15 @@ func (s *ShellService) TestGuide() error {
 	}
 	s.state.Lock()
 	s.state.epoch++
+	s.state.revision++
 	s.state.testID = s.state.epoch
 	s.state.testUntil = time.Now().Add(30 * time.Second)
 	s.state.sampleUntil = time.Now().Add(6 * time.Second)
 	s.state.status = "等待外部编辑框"
 	s.state.matched = ""
 	s.state.painted = false
+	s.state.livePainted = false
+	s.state.view.LiveID = 0
 	s.state.sample = &Guide{Hints: h, TestID: s.state.testID}
 	s.state.Unlock()
 	s.renderGuide()
@@ -78,6 +84,32 @@ func (s *ShellService) GuidePainted(id int) {
 	}
 }
 
+func (s *ShellService) GuideLivePainted(id int) {
+	s.state.Lock()
+	defer s.state.Unlock()
+	if id == s.state.testID && id != 0 && s.state.matched != "" {
+		s.state.livePainted = true
+	}
+}
+
+// The system prompt is asynchronous. Never hold the guide lock while
+// presenting it, and recheck the live authorization on each later read.
+func (s *ShellService) GuidePermission() string {
+	s.state.Lock()
+	enabled := s.state.allow != nil
+	s.state.Unlock()
+	if !enabled {
+		return ""
+	}
+	return guidePermission()
+}
+
+func (s *ShellService) ensureGuidePermission() {
+	if s.GuidePermission() != "" {
+		requestGuidePermission()
+	}
+}
+
 func (s *ShellService) GuideTestStatus() string {
 	s.state.Lock()
 	defer s.state.Unlock()
@@ -88,8 +120,14 @@ func (s *ShellService) GuideTestStatus() string {
 	if s.state.allow == nil {
 		return display + " · 联想已关闭或暂停，请检查设置与托盘菜单"
 	}
+	if reason := guidePermission(); reason != "" {
+		return display + " · " + reason
+	}
 	if s.state.matched != "" {
-		return display + " · " + s.state.matched
+		if s.state.livePainted {
+			return "外部输入联想已渲染 · " + s.state.matched
+		}
+		return "已读取外部输入，等待联想窗渲染 · " + s.state.matched
 	}
 	return display + " · " + s.state.status
 }
@@ -97,9 +135,14 @@ func (s *ShellService) configure(list model.FollowRule) {
 	s.state.Lock()
 	s.state.sample = nil
 	s.state.allow = list
+	s.state.revision++
 	s.state.epoch++
 	s.state.view.Hints = store.Hints{}
+	s.state.view.LiveID = 0
+	s.state.livePainted = false
+	s.state.matched = ""
 	s.state.Unlock()
+	s.ensureGuidePermission()
 	s.renderGuide()
 }
 func (s *ShellService) DismissGuide() {
@@ -133,17 +176,26 @@ func (s *ShellService) renderGuide() {
 			s.guide.DispatchWailsEvent(&application.CustomEvent{Name: "guide:changed"})
 			return
 		}
-		if !s.state.placed || v.TestID != 0 {
-			screen, _ := s.workspace.GetScreen()
-			if screen != nil {
+		visible := s.guide.IsVisible()
+		if !visible || v.TestID != 0 || s.state.placedOn == "" {
+			var screen *application.Screen
+			if v.TestID == 0 && v.Hints.Left != "" && len(s.app.Screen.GetAll()) > 1 {
+				editor := capture()
+				screen = editor.screen()
+				editor.release()
+			}
+			if screen == nil {
+				screen, _ = s.workspace.GetScreen()
+			}
+			if screen != nil && (s.state.placedOn != screen.ID || v.TestID != 0) {
 				a := screen.WorkArea
 				w := min(470, a.Width)
 				s.guide.SetBounds(application.Rect{X: a.X + max(0, a.Width-w-12), Y: a.Y + a.Height - 254, Width: w, Height: 230})
-				s.state.placed = true
+				s.state.placedOn = screen.ID
 			}
 		}
-		if !s.guide.IsVisible() {
-			followDesktop(s.guide, nil)
+		// A visible window can still be on a different virtual desktop.
+		if !followDesktop(s.guide, nil) || !visible {
 			present(s.guide)
 		}
 		s.guide.DispatchWailsEvent(&application.CustomEvent{Name: "guide:changed"})
@@ -158,6 +210,7 @@ func (s *ShellService) follow(done <-chan struct{}) {
 	timer := time.NewTicker(85 * time.Millisecond)
 	defer timer.Stop()
 	var oldL, oldR string
+	var oldRevision int
 	var last time.Time
 	for {
 		select {
@@ -173,6 +226,7 @@ func (s *ShellService) follow(done <-chan struct{}) {
 			s.renderGuide()
 			continue
 		}
+		revision := s.state.revision
 		previous := s.state.view.Hints.Lines
 		list, epoch, exclude := s.state.allow, s.state.epoch, s.state.view.English
 		s.state.Unlock()
@@ -180,6 +234,12 @@ func (s *ShellService) follow(done <-chan struct{}) {
 			oldL = ""
 			oldR = ""
 			continue
+		}
+		if revision != oldRevision {
+			// A test or configuration change must re-evaluate even unchanged text.
+			// DismissGuide intentionally suppresses the old suggestion until input changes.
+			oldL, oldR = "", ""
+			oldRevision = revision
 		}
 		left, right, status := readCaret(list)
 		left, right = leftWords.FindString(left), rightWords.FindString(right)
@@ -222,10 +282,12 @@ func (s *ShellService) follow(done <-chan struct{}) {
 			s.state.Unlock()
 			continue
 		}
+		s.state.view.LiveID = 0
 		if testing && left != "" {
 			s.state.status = fmt.Sprintf("%s · 词典 %d 条，例句 %d 条", status, len(h.Words), len(h.Lines))
 			if len(h.Words)+len(h.Lines) > 0 {
 				s.state.matched = s.state.status
+				s.state.view.LiveID = s.state.testID
 				s.state.sample = nil
 			}
 		}

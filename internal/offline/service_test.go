@@ -2,7 +2,6 @@ package offline
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -39,16 +38,41 @@ func TestNoImplicitDownload(t *testing.T) {
 		t.Fatal("not installed")
 	}
 }
+
+func TestPlatformSpeechModel(t *testing.T) {
+	for goos, want := range map[string]string{"darwin": "kokoro-v1.0.fp16.onnx", "windows": "kokoro-v1.0.int8.onnx"} {
+		t.Run(goos, func(t *testing.T) {
+			s := New(t.TempDir())
+			defer s.Close()
+			s.speechModel = speechModelFor(goos)
+			assets, err := s.modelAssets()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.speechModel != want || !strings.HasSuffix(assets[want].URL, "/"+want) || assets["voices-v1.0.bin"].Size == 0 {
+				t.Fatal("missing or mismatched speech assets", want)
+			}
+			for name := range assets {
+				if strings.HasPrefix(name, "kokoro-") && name != want {
+					t.Fatal("unexpected download", name)
+				}
+			}
+		})
+	}
+}
+
 func TestLocalInference(t *testing.T) {
 	dir := os.Getenv("LEXO_TEST_MODELS")
 	if dir == "" {
 		t.Skip("optional model test")
 	}
 	s := New(dir)
+	if goos := os.Getenv("LEXO_TEST_MODEL_OS"); goos != "" {
+		s.speechModel = speechModelFor(goos)
+	}
 	defer s.Close()
-	manifest, _ := resources.ReadFile("assets.json")
-	var assets map[string]resource
-	if err := json.Unmarshal(manifest, &assets); err != nil {
+	assets, err := s.modelAssets()
+	if err != nil {
 		t.Fatal(err)
 	}
 	for name, r := range assets {
