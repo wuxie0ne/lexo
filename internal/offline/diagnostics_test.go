@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func serviceWithPython(t *testing.T) *Service {
@@ -90,4 +91,55 @@ func TestCloseReapsOfflineWorker(t *testing.T) {
 	if _, err := s.request(t.Context(), "speech", "Hello", 1, true); err == nil || s.proc != nil {
 		t.Fatal("worker restarted after shutdown")
 	}
+}
+
+func TestIdleWorkerReleasesAndRestarts(t *testing.T) {
+	s := serviceWithPython(t)
+	original := worker
+	t.Cleanup(func() { worker = original })
+	worker = "import sys\nfor line in sys.stdin: print('{\"text\":\"OK\"}',flush=True)"
+	for _, path := range []string{s.runtimePath("ready-v1"), s.path(s.speechModel)} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func() {
+		t.Helper()
+		if got, err := s.Translate(t.Context(), "hello", false); err != nil || got != "OK" {
+			t.Fatal(got, err)
+		}
+	}
+	run()
+	s.gate <- struct{}{}
+	cmd := s.proc
+	scheduled := s.idle != nil
+	s.releaseAfter(0)
+	// Simulate a new session before the old callback can acquire the gate.
+	s.releaseAfter(time.Minute)
+	<-s.gate
+	if !scheduled {
+		t.Fatal("missing idle timer")
+	}
+	run()
+	s.gate <- struct{}{}
+	reused := cmd == s.proc
+	s.releaseAfter(time.Millisecond)
+	<-s.gate
+	if !reused {
+		t.Fatal("discarded a warm worker")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		s.gate <- struct{}{}
+		released := s.proc == nil && cmd.ProcessState != nil && s.idle == nil
+		<-s.gate
+		if released {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("idle worker not reaped")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	run()
 }

@@ -36,6 +36,7 @@ type Service struct {
 	activeCancel context.CancelFunc
 	installing   sync.WaitGroup
 	gate         chan struct{}
+	idle         *time.Timer // protected by gate, like proc and its pipes
 	proc         *exec.Cmd
 	input        io.WriteCloser
 	reader       *json.Decoder
@@ -105,7 +106,30 @@ func (s *Service) Close() {
 	s.stop()
 	<-s.gate
 }
+func (s *Service) cancelIdle() {
+	if s.idle != nil {
+		s.idle.Stop()
+		s.idle = nil
+	}
+}
+
+// Keep models warm for consecutive requests, then release the Python process.
+// An expired callback may already be waiting behind a newer request.
+func (s *Service) releaseAfter(delay time.Duration) {
+	s.cancelIdle()
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
+		s.gate <- struct{}{}
+		defer func() { <-s.gate }()
+		if s.idle == timer {
+			s.stop()
+		}
+	})
+	s.idle = timer
+}
+
 func (s *Service) stop() error {
+	s.cancelIdle()
 	if s.proc == nil {
 		return nil
 	}
@@ -177,6 +201,14 @@ func (s *Service) request(ctx context.Context, task, text string, rate float64, 
 	}
 	if err := s.start(probe); err != nil {
 		return result{}, err
+	}
+	s.cancelIdle()
+	if !probe {
+		defer func() {
+			if s.proc != nil {
+				s.releaseAfter(5 * time.Minute)
+			}
+		}()
 	}
 	var v result
 	done := make(chan error, 1)
