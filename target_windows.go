@@ -5,6 +5,7 @@ import (
 	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/w32"
 	"golang.org/x/sys/windows"
 )
 
@@ -53,13 +54,31 @@ func (t target) restore() bool {
 	return capture() == t
 }
 func (t target) release() {}
+
+// The guide uses the default HWND-backed WebView2. Keep the controller
+// visible inside its parent, and show/hide only that parent. Wails Show
+// uses SW_SHOW, which can activate even a WS_EX_NOACTIVATE window.
+func hideGuide(w *application.WebviewWindow) {
+	w32.ShowWindow(w32.HWND(uintptr(w.NativeWindow())), w32.SW_HIDE)
+}
+
 func present(w *application.WebviewWindow) {
-	// Keep Wails and WebView2 visibility in sync without activating the guide.
 	h := uintptr(w.NativeWindow())
 	const exStyle = ^uintptr(19)
 	style, _, _ := user32.NewProc("GetWindowLongPtrW").Call(h, exStyle)
-	user32.NewProc("SetWindowLongPtrW").Call(h, exStyle, style|0x08000000)
-	w.Show()
+	const noActivate = 0x08000000
+	if style&noActivate == 0 {
+		user32.NewProc("SetWindowLongPtrW").Call(h, exStyle, style|noActivate)
+		// A WebView created hidden needs one Wails Show to enable rendering.
+		editor := capture()
+		w32.ShowWindow(w32.HWND(h), w32.SW_SHOWNA)
+		w.Show()
+		if uintptr(windows.GetForegroundWindow()) == h {
+			editor.restore()
+		}
+		return
+	}
+	w32.ShowWindow(w32.HWND(h), w32.SW_SHOWNA)
 }
 
 // UI Automation is available without a system permission prompt. Elevated

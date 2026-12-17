@@ -173,7 +173,7 @@ func (s *ShellService) renderGuide() {
 	application.InvokeSync(func() {
 		v := s.CurrentGuide()
 		if v.English == "" && len(v.Hints.Lines)+len(v.Hints.Words) == 0 {
-			s.guide.Hide()
+			hideGuide(s.guide)
 			s.guide.DispatchWailsEvent(&application.CustomEvent{Name: "guide:changed"})
 			return
 		}

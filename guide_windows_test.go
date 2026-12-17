@@ -169,9 +169,19 @@ func checkGuide(s *ShellService, painted <-chan struct{}) error {
 		}
 		select {
 		case <-painted:
-			time.Sleep(250 * time.Millisecond)
-			if !focused() {
-				return fmt.Errorf("guide stole focus from editor")
+			// Sampling once can miss an activation loop: the guide steals
+			// focus, hides on the next poll, and immediately reappears.
+			checkStable := func() error {
+				for until := time.Now().Add(1500 * time.Millisecond); time.Now().Before(until); {
+					if !focused() || !s.guide.IsVisible() {
+						return fmt.Errorf("guide flickered or stole focus from editor")
+					}
+					time.Sleep(30 * time.Millisecond)
+				}
+				return nil
+			}
+			if err := checkStable(); err != nil {
+				return err
 			}
 			if !w32.IsWindowVisible(w32.HWND(uintptr(s.guide.NativeWindow()))) {
 				return fmt.Errorf("guide HWND hidden")
@@ -190,6 +200,9 @@ func checkGuide(s *ShellService, painted <-chan struct{}) error {
 			}
 			if !s.guide.IsVisible() || s.CurrentGuide().Hints.Left != "please confi" || !focused() {
 				return fmt.Errorf("resume failed on unchanged input: %s", s.GuideTestStatus())
+			}
+			if err := checkStable(); err != nil {
+				return err
 			}
 			fmt.Println("Pause and immediate resume restored suggestions without another keystroke")
 			return nil

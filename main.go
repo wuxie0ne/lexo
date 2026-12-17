@@ -249,6 +249,11 @@ func (s *ShellService) HideInput() {
 		}
 		s.dismissInsight()
 		s.input.Hide()
+		// A click on the result (e.g. Copy) transfers focus within Lexo.
+		// Keep the editor until the unpinned result is dismissed.
+		if s.insight.IsFocused() && !s.CurrentQuery().Pinned {
+			return
+		}
 		s.original.release()
 		s.original = target{}
 	})
@@ -304,6 +309,13 @@ func (s *ShellService) dismissInsight() {
 	}
 }
 func (s *ShellService) closeInsight() {
+	if !s.input.IsVisible() {
+		if s.insight.IsFocused() && !s.CurrentQuery().Pinned {
+			s.original.restore()
+		}
+		s.original.release()
+		s.original = target{}
+	}
 	s.mu.Lock()
 	s.current = Query{}
 	s.mu.Unlock()

@@ -108,6 +108,7 @@ func (t target) restore() bool {
 }
 
 func followDesktop(_, _ *application.WebviewWindow) bool { return true }
+func hideGuide(w *application.WebviewWindow)             { w.Hide() }
 func present(w *application.WebviewWindow)               { w.Show() }
 
 var axRange struct {
