@@ -128,7 +128,7 @@ function GuideTest() {
   }
   return <>
     <button type="button" onClick={start}>{until ? "重新测试联想" : "测试联想"}</button>
-    {until > 0 && <p>右下角应出现 confirm。请在 30 秒内切到{mac ? "文本编辑" : "记事本"}，输入 confim，再回来查看结果。测试使用已保存的跟随设置。</p>}
+    {until > 0 && <p>左下角应出现 confirm。请在 30 秒内切到{mac ? "文本编辑" : "记事本"}，输入 confim，再回来查看结果。测试使用已保存的跟随设置。</p>}
     {result && <p role="status">{result}</p>}
   </>;
 }

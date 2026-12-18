@@ -191,7 +191,7 @@ func (s *ShellService) renderGuide() {
 			if screen != nil && (s.state.placedOn != screen.ID || v.TestID != 0) {
 				a := screen.WorkArea
 				w := min(470, a.Width)
-				s.guide.SetBounds(application.Rect{X: a.X + max(0, a.Width-w-12), Y: a.Y + a.Height - 254, Width: w, Height: 230})
+				s.guide.SetBounds(application.Rect{X: a.X + min(12, a.Width-w), Y: a.Y + a.Height - 254, Width: w, Height: 230})
 				s.state.placedOn = screen.ID
 			}
 		}

@@ -183,6 +183,15 @@ func checkGuide(s *ShellService, painted <-chan struct{}) error {
 			if err := checkStable(); err != nil {
 				return err
 			}
+			screen, err := s.guide.GetScreen()
+			if err != nil || screen == nil {
+				return fmt.Errorf("guide screen unavailable: %v", err)
+			}
+			a, b := screen.WorkArea, s.guide.Bounds()
+			left, bottom := b.X-a.X, a.Y+a.Height-b.Y-b.Height
+			if left < 0 || left > 16 || bottom < 0 || bottom > 28 {
+				return fmt.Errorf("expected lower-left guide, got %v in %v", b, a)
+			}
 			if !w32.IsWindowVisible(w32.HWND(uintptr(s.guide.NativeWindow()))) {
 				return fmt.Errorf("guide HWND hidden")
 			}
