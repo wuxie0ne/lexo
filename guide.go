@@ -169,6 +169,23 @@ func (s *ShellService) ShowTranslation(id, source, text string) error {
 	s.renderGuide()
 	return nil
 }
+
+// Keep the lower edge anchored, including after the user drags the guide.
+func (s *ShellService) ResizeGuide(height int) {
+	application.InvokeSync(func() {
+		if !s.guide.IsVisible() || height <= 0 {
+			return
+		}
+		rect := s.guide.Bounds()
+		next := min(230, max(56, height))
+		if rect.Height != next {
+			rect.Y += rect.Height - next
+			rect.Height = next
+			s.guide.SetBounds(rect)
+		}
+	})
+}
+
 func (s *ShellService) renderGuide() {
 	application.InvokeSync(func() {
 		v := s.CurrentGuide()
@@ -190,8 +207,8 @@ func (s *ShellService) renderGuide() {
 			}
 			if screen != nil && (s.state.placedOn != screen.ID || v.TestID != 0) {
 				a := screen.WorkArea
-				w := min(470, a.Width)
-				s.guide.SetBounds(application.Rect{X: a.X + min(12, a.Width-w), Y: a.Y + a.Height - 254, Width: w, Height: 230})
+				w, h := min(470, a.Width), s.guide.Bounds().Height
+				s.guide.SetBounds(application.Rect{X: a.X + min(12, a.Width-w), Y: a.Y + a.Height - 24 - h, Width: w, Height: h})
 				s.state.placedOn = screen.ID
 			}
 		}

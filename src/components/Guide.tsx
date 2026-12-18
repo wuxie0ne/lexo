@@ -1,6 +1,6 @@
 import { CopyButton } from "./CopyButton";
 import { Events } from "@wailsio/runtime";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { shell } from "../api/lexo";
 import { Play } from "./Study";
 import { letters, matches } from "./align";
@@ -133,6 +133,7 @@ function Line({
   );
 }
 export function Guide() {
+  const panel = useRef<HTMLElement>(null);
   const [view, setView] = useState<GuideView>();
   const [examples, setExamples] = useState<string[]>([]);
   const [detail, setDetail] = useState(0);
@@ -179,7 +180,22 @@ export function Guide() {
     const timer = setTimeout(() => setExamples([]), 500);
     return () => clearTimeout(timer);
   }, [view]);
-  if (!view) return null;
+  const visible = !!(view?.English || view?.Hints.Words?.length || view?.Hints.Lines?.length);
+  useEffect(() => {
+    if (!visible || !panel.current || typeof ResizeObserver === "undefined") return;
+    const el = panel.current;
+    let last = 0;
+    const observer = new ResizeObserver(() => {
+      const height = Math.ceil(el.getBoundingClientRect().height);
+      if (height > 0 && height !== last) {
+        last = height;
+        void shell("ResizeGuide", height);
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [visible]);
+  if (!view || !visible) return null;
   const {
     English,
     Source,
@@ -187,7 +203,7 @@ export function Guide() {
   } = view;
   const line = (text: string) => <Line text={text} left={Left} right={Right} />;
   return (
-    <main className="guide">
+    <main className="guide" ref={panel}>
       <header>
         <span style={{ "--wails-draggable": "drag" } as React.CSSProperties}>
           {view.TestID ? "本地联想 · 测试" : English ? "目标句" : "本地联想"}
@@ -213,9 +229,9 @@ export function Guide() {
       )}
       {Words?.map((w) => (
         <div className="hint" key={w.Text}>
-          {line(w.Text)}{" "}
+          <span className="spelling">{line(w.Text)}</span>
           {detail > 0 && <Reading word={w} left={Left} right={Right} />}
-          {(!English || detail > 1) && <small>{w.Meaning.slice(0, 36)}</small>}
+          {(!English || detail > 1) && <small className="gloss" title={w.Meaning}>{w.Meaning}</small>}
         </div>
       ))}
       {examples.map((t) => (

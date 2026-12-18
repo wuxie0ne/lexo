@@ -63,7 +63,7 @@ func main() {
 	defer shutdown()
 	app.RegisterService(application.NewService(shell))
 	shell.workspace = app.Window.NewWithOptions(application.WebviewWindowOptions{Name: "workspace", BackgroundType: application.BackgroundTypeTranslucent, Windows: application.WindowsWindow{BackdropType: application.Acrylic}, Mac: application.MacWindow{Backdrop: application.MacBackdropTranslucent}, Title: "Lexo", URL: "/?window=workspace", Width: 980, Height: 680, MinWidth: 640, MinHeight: 480})
-	shell.guide = floating(app, "guide", 470, 230)
+	shell.guide = floating(app, "guide", 470, 132)
 	done := make(chan struct{})
 	defer close(done)
 	shell.input = floating(app, "input", 680, inputHostHeight)
