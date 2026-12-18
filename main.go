@@ -66,7 +66,7 @@ func main() {
 	shell.guide = floating(app, "guide", 470, 230)
 	done := make(chan struct{})
 	defer close(done)
-	shell.input = floating(app, "input", 680, 58)
+	shell.input = floating(app, "input", 680, inputHostHeight)
 	shell.insight = floating(app, "insight", 408, 130)
 	for _, w := range []*application.WebviewWindow{shell.workspace, shell.input, shell.insight, shell.guide} {
 		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
@@ -220,7 +220,8 @@ func (s *ShellService) ResizeInput(height int) {
 	a := screen.WorkArea
 	w := min(680, a.Width)
 	top := min(a.Height*2/3, max(0, a.Height-400))
-	s.input.SetBounds(application.Rect{X: a.X + (a.Width-w)/2, Y: a.Y + top, Width: w, Height: min(max(58, height), a.Height-top)})
+	bounds := application.Rect{X: a.X + (a.Width-w)/2, Y: a.Y + top, Width: w, Height: min(max(58, height), a.Height-top)}
+	application.InvokeSync(func() { fitInput(s.input, bounds, a.Height-top) })
 }
 func (s *ShellService) Recent(session string) ([]string, error) {
 	s.db.StartSession(session)

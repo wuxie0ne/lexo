@@ -49,17 +49,22 @@ export function DesktopInput() {
     const resize = new ResizeObserver(resizeWindow);
     resize.observe(el);
     let version = 0;
-    const focus = () => {
+    const loadRecent = () => {
       const current = ++version;
-      resizeWindow();
-      el.querySelector("textarea")?.focus();
       void shell<string[]>("Recent", session)
         .then(rows => { if (version === current) setRecent(rows); })
         .catch(() => { if (version === current) setError("无法读取最近输入"); });
     };
+    const focus = () => {
+      el.querySelector("textarea")?.focus({ preventScroll: true });
+      resizeWindow();
+    };
     const offFocus = Events.On("input:focus", focus);
     const offClose = Events.On("input:close", () => void close());
-    focus();
+    // Prepare each session while hidden, without attaching the IME to a
+    // hidden textarea. Also handle the first activation racing page startup.
+    loadRecent();
+    if (document.hasFocus() && !document.hidden) focus();
     return () => {
       version++;
       offFocus();
@@ -73,6 +78,7 @@ export function DesktopInput() {
     <div ref={root} className="lexo-native">
       <InputWindow
         key={session}
+        autoFocus={false}
         recent={recent}
         onDraft={(text) => {
           draft.current = text;

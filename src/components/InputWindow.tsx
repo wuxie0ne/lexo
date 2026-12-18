@@ -11,6 +11,7 @@ import "./input.css";
 
 export interface InputProps {
   recent: string[];
+  autoFocus?: boolean;
   generate(text: string, progress: (v: string) => void, signal: AbortSignal): Promise<string>;
   inspect(text: string, candidate?: boolean): void;
   onDraft?(text: string): void;
@@ -20,6 +21,7 @@ export interface InputProps {
 
 export function InputWindow({
   recent,
+  autoFocus = true,
   generate,
   inspect,
   suggest,
@@ -166,7 +168,7 @@ export function InputWindow({
     <section className="lexo-input">
       <textarea
         ref={editor}
-        autoFocus
+        autoFocus={autoFocus}
         rows={1}
         placeholder="输入中文或英文…"
         spellCheck={false}

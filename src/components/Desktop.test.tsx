@@ -153,3 +153,34 @@ it("cancels pending native generation on edit, Escape and hotkey close", async (
   }
   expect(cancel).toHaveBeenCalledTimes(3);
 });
+
+it("waits for activation before focusing and keeps the first IME composition intact across history loading and reopen", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  let loaded!: (rows: string[]) => void;
+  call.mockImplementation((name: string) => name.endsWith(".Recent")
+    ? new Promise<string[]>(resolve => { loaded = resolve; })
+    : Promise.resolve([]));
+  try {
+    render(<DesktopInput />);
+    for (const text of ["床前", "明月光"]) {
+      const editor = screen.getByRole("textbox");
+      expect(editor).not.toHaveFocus();
+      act(() => events.get("input:focus")!());
+      expect(editor).toHaveFocus();
+      fireEvent.compositionStart(editor);
+      fireEvent.change(editor, { target: { value: "ming" } });
+      await act(async () => loaded(["ming tian"]));
+      fireEvent.keyDown(editor, { key: "Enter" });
+      expect(editor).toHaveFocus();
+      expect(editor).toHaveValue("ming");
+      expect(call.mock.calls.some(([name]) => name.endsWith(".Generate"))).toBe(false);
+      fireEvent.change(editor, { target: { value: text } });
+      fireEvent.compositionEnd(editor);
+      await act(async () => events.get("input:close")!());
+      expect(call).toHaveBeenCalledWith("main.ShellService.SaveDraft", expect.any(String), text);
+    }
+  } finally {
+    focus.mockRestore();
+  }
+});
