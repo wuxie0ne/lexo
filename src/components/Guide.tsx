@@ -3,7 +3,7 @@ import { Events } from "@wailsio/runtime";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { shell } from "../api/lexo";
 import { Play } from "./Study";
-import { letters, matches } from "./align";
+import { matches } from "./align";
 import "./guide.css";
 
 export type Word = {
@@ -45,50 +45,11 @@ const groups: Record<string, string> = {
   example: "ex am ple",
   because: "be cause",
 };
-function Reading({
-  word,
-  left,
-  right,
-}: {
-  word: Word;
-  left: string;
-  right: string;
-}) {
-  const current = (
-    (left.match(/[a-z]+$/i)?.[0] ?? "") + (right.match(/^[a-z]+/i)?.[0] ?? "")
-  ).toLowerCase();
-  const parts = groups[word.Text]?.split(" ");
-  const beats = word.Phones.match(/[012]/g);
-  const state = letters(current, word.Text);
-  let at = 0;
-  return (
-    <small>
-      {parts?.map((p, i) => {
-        const typed = state
-          .slice(at, at + p.length)
-          .every((v) => v === "typed");
-        at += p.length;
-        return (
-          <span key={i}>
-            {i > 0 ? " · " : ""}
-            <span
-              className={typed ? "typed" : ""}
-              style={{
-                fontWeight:
-                  beats?.length === parts.length && beats[i] === "1"
-                    ? 700
-                    : 400,
-              }}
-            >
-              {p}
-            </span>
-          </span>
-        );
-      })}{" "}
-      {word.IPA && <>/{word.IPA}/ </>}
-      {word.Base !== word.Text && <>原形 {word.Base} </>}
-    </small>
-  );
+function wordDetails(word: Word) {
+  const spelling = groups[word.Text]?.replaceAll(" ", " · ") ?? word.Text;
+  return [spelling, word.IPA && "/" + word.IPA + "/",
+    word.Base && word.Base !== word.Text && "原形 " + word.Base,
+    word.Meaning].filter(Boolean).join("\n");
 }
 function Line({
   text,
@@ -115,6 +76,7 @@ function Line({
                 id: crypto.randomUUID(),
                 text: part,
                 lookup: true,
+                sentence: text !== part ? text : "",
               })
             }
           >
@@ -186,14 +148,16 @@ export function Guide() {
     </div>
   ));
   const words = (Words ?? []).map(w => (
-    <div className="hint" key={`word:${w.Text}`}>
-      <span className="spelling" title={w.Text}>{line(w.Text)}</span>
-      <Reading word={w} left={Left} right={Right} />
-      <small className="gloss" title={w.Meaning}>{w.Meaning}</small>
+    <div className="hint" key={`word:${w.Text}`} title={wordDetails(w)}>
+      <span className="spelling">{line(w.Text)}</span>
+      <small className="gloss">{w.Meaning.split(/[;；\n]/, 1)[0]}</small>
+      {w.IPA && <small className="ipa">/{w.IPA}/</small>}
     </div>
   ));
   return (
-    <main className="guide">
+    <main className="guide"
+      onMouseEnter={() => void shell("HoverGuide", true)}
+      onMouseLeave={() => void shell("HoverGuide", false)}>
       <header>
         <span style={{ "--wails-draggable": "drag" } as React.CSSProperties}>
           {view.TestID ? "本地联想 · 测试" : "本地联想"}

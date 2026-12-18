@@ -384,12 +384,13 @@ func (s *ShellService) PinInsight(id string, pinned bool) bool {
 }
 
 type Query struct {
-	Analyze bool   `json:"analyze"`
-	Pinned  bool   `json:"pinned"`
-	Session string `json:"session"`
-	ID      string `json:"id"`
-	Text    string `json:"text"`
-	Lookup  bool   `json:"lookup"`
+	Sentence string `json:"sentence,omitempty"`
+	Analyze  bool   `json:"analyze"`
+	Pinned   bool   `json:"pinned"`
+	Session  string `json:"session"`
+	ID       string `json:"id"`
+	Text     string `json:"text"`
+	Lookup   bool   `json:"lookup"`
 }
 
 func insightRect(area application.Rect, height int) application.Rect {
@@ -574,7 +575,7 @@ func (s *ShellService) Lookup(ctx context.Context, q Query) (string, error) {
 		return "", err
 	}
 	if q.Lookup {
-		err = s.db.SaveLookup(q.ID, q.Text, result)
+		err = s.db.SaveSentenceLookup(q.ID, q.Text, result, q.Sentence)
 	}
 	return result, err
 }

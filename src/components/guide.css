@@ -163,3 +163,9 @@ html:has(.guide), body:has(.guide) {
   background: light-dark(#255bde21,#729aff42);
 }
 .guide .guide-pin[aria-pressed=true] svg { transform: none; fill: currentColor; }
+.guide .hint .ipa {
+  max-width: 30%;
+  font-size: 13px;
+  opacity: .7;
+}
+.guide .hint .gloss { font-size: 15px; }

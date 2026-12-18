@@ -1,12 +1,12 @@
 import { CopyButton } from "./CopyButton";
 import { Events, Window as NativeWindow } from "@wailsio/runtime";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { cancellable, shell } from "../api/lexo";
 import { GuidePermissionNotice, Preferences } from "./Preferences";
 import { Familiarity, Play, Study, type Term } from "./Study";
 
 interface Query { analyze?: boolean; pinned?: boolean; id: string; session: string; text: string; lookup: boolean }
-interface Entry { event: string; english: string; kind: string; source: string; result: string; created: number }
+interface Entry { parent?: string; event: string; english: string; kind: string; source: string; result: string; created: number }
 interface LibraryData { records: Entry[]; terms: Term[] }
 
 const isChinese = (text: string) => /\p{Script=Han}/u.test(text);
@@ -157,6 +157,29 @@ const icons = {
 };
 type Tab = keyof typeof tabs;
 
+// Records are newest first. Keep each event available for analysis and deletion.
+function groupHistory(records: Entry[]) {
+  type Group = { root: Entry; versions: Entry[]; words: Entry[] };
+  const groups = new Map<string, Group>();
+  const parents = new Map<string, Group>();
+  for (const r of records) {
+    if (r.parent) continue;
+    const key = r.kind === "translation"
+      ? JSON.stringify([r.kind, r.source.trim(), r.result.trim()]) : r.event;
+    const group: Group = groups.get(key) ?? { root: r, versions: [], words: [] };
+    group.versions.push(r);
+    groups.set(key, group);
+    parents.set(r.event, group);
+  }
+  for (const r of records) {
+    if (!r.parent) continue;
+    const group = parents.get(r.parent);
+    if (group) group.words.push(r);
+    else groups.set(r.event, {root:r, versions:[r], words:[]});
+  }
+  return [...groups.values()];
+}
+
 export function Workspace() {
   const { terms, records, refresh, error } = useLibrary();
   const [tab, setTab] = useState<Tab>("history");
@@ -175,7 +198,9 @@ export function Workspace() {
     return () => { active = false; };
   }, [tab]);
   const matches = (text: string) => text.toLowerCase().includes(filter.toLowerCase().trim());
-  const history = records.filter(r => matches(r.source + " " + r.result));
+  const groups = useMemo(() => groupHistory(records), [records]);
+  const hit = (r: Entry) => matches(r.source + " " + r.result);
+  const history = groups.filter(g => hit(g.root) || g.words.some(hit));
   const list = terms.filter(t => t.kind === tab && matches(t.term));
   const hasResults = (tab === "history" ? history : list).length > 0;
   function emptyHint() {
@@ -185,7 +210,9 @@ export function Workspace() {
     if (tab === "expression") return "暂无表达。解析英文后，相关表达会显示在这里。";
     return "打开快捷输入框，输入英文单词，按 Ctrl 或 Cmd 加回车即可离线查词。";
   }
-  const entry = tab === "history" ? history.find(r => r.event === id) : undefined;
+  const group = tab === "history" && id ? history.find(g =>
+    g.versions.some(r => r.event === id) || g.words.some(r => r.event === id)) : undefined;
+  const entry = group && records.find(r => r.event === id);
   const item = list.find(t => t.term === id);
   const contexts = item ? records.filter(r => item.events.includes(r.event)) : [];
   const lookup = contexts.find(r => r.kind === "lookup" && r.english.trim().toLowerCase() === item?.term);
@@ -210,8 +237,12 @@ export function Workspace() {
       <aside>
         <div className="list-title">{tabs[tab]}<span>{tab === "history" ? history.length : list.length}</span></div>
         <input type="search" aria-label="搜索" placeholder={`搜索${tabs[tab]}…`} value={filter} onChange={e => setFilter(e.target.value)} />
-        {tab === "history" ? history.map(r => <button key={r.event} aria-pressed={entry === r}
-          onClick={() => setId(r.event)}>{r.english}<small>{r.english === r.source ? r.result : r.source}</small></button>)
+        {tab === "history" ? history.map(g => {
+          const r = g.root;
+          return <button key={r.event} aria-pressed={group === g}
+          onClick={() => setId(hit(r) ? r.event : g.words.find(hit)!.event)}>
+          {g.versions.length > 1 && <span className="history-count">×{g.versions.length}</span>}
+          {r.english}<small>{g.words.length > 0 && ("查词 " + g.words.length + " · ")}{r.english === r.source ? r.result : r.source}</small></button>})
           : list.map(t => <button key={t.term} aria-pressed={item === t} onClick={() => setId(t.term)}>
             {t.term}<small>{t.events.length} 条语境 {t.suggested ? "· 建议学习" : ""}</small></button>)}
       </aside>
@@ -220,6 +251,20 @@ export function Workspace() {
         {(error || message) && <p role="alert">{message || "加载失败"}</p>}
         {entry ? <>
           <small>{entry.kind === "lookup" ? "查询" : entry.kind==="translation"?"翻译":"输出"} · {new Date(entry.created * 1000).toLocaleString()}</small>
+          {group && <div className="history-links">
+            {entry.parent && <button onClick={() => setId(entry.parent!)}>← 返回原句</button>}
+            {group.versions.length > 1 && <select aria-label="翻译记录" value={entry.parent || entry.event}
+              onChange={e => setId(e.target.value)}>
+              {group.versions.map((v, i) => <option key={v.event} value={v.event}>
+                第 {group.versions.length - i} 次 · {new Date(v.created * 1000).toLocaleString()}
+              </option>)}
+            </select>}
+            {group.words.length > 0 && <details open={!!filter.trim() || !!entry.parent}>
+              <summary>句中查词 · {group.words.length}</summary>
+              {group.words.map(w => <button key={w.event} title={w.result} aria-pressed={w === entry}
+                onClick={() => setId(w.event)}>{w.english}</button>)}
+            </details>}
+          </div>}
           <Study key={entry.event} event={entry.event} english={entry.english}
             translation={entry.english === entry.source ? entry.result : entry.source} terms={terms} refresh={refresh} auto={false} />
           <section>{terms.filter(t => t.events.includes(entry.event)).map(t =>

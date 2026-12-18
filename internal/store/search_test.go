@@ -221,3 +221,63 @@ func TestGuideBoostAndMusicMarkers(t *testing.T) {
 		t.Fatal("wrong handling of music symbols")
 	}
 }
+
+func TestContextBeforeAbbreviation(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for i, line := range []string{"What are you talking about?", "What color is the moon?", "The day is gray, guess what."} {
+		if err := s.SaveLookup(fmt.Sprint(i), line, "例句"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, q := range []string{"What are you talking a", "What are you talking ab"} {
+		h, err := s.Hints(q, "", "")
+		if err != nil || len(h.Lines) != 1 || h.Lines[0] != "What are you talking about?" {
+			t.Fatal(h, err)
+		}
+		if q == "What are you talking ab" && (len(h.Words) < 2 || h.Words[0].Text != "about" || h.Words[1].Text != "ab") {
+			t.Fatal(h)
+		}
+	}
+	h, err := s.Hints("ab", "", "")
+	if err != nil || len(h.Words) == 0 || h.Words[0].Text != "ab" {
+		t.Fatal(h, err)
+	}
+}
+
+func TestSentenceLookupParent(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const line = "What are you talking about?"
+	for _, id := range []string{"old", "new"} {
+		if err = s.Record(id, "translation", "你在说什么", line, line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = s.SaveSentenceLookup("word", "about", "关于", line); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	lib, err := s.Library()
+	if err != nil || len(lib.Records) != 3 || lib.Records[0].Parent != "new" {
+		t.Fatal(lib, err)
+	}
+	if err = s.Delete("new"); err != nil {
+		t.Fatal(err)
+	}
+	lib, err = s.Library()
+	if err != nil || len(lib.Records) != 2 || lib.Records[0].Parent != "" || lib.Records[0].English != "about" {
+		t.Fatal(lib, err)
+	}
+}

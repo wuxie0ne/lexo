@@ -92,3 +92,20 @@ it("toggles the local guide pin independently of the insight window", async () =
   fireEvent.click(pin);
   expect(api).toHaveBeenCalledWith("PinGuide", false);
 });
+
+it("pauses idle dismissal on hover and links only words clicked in a sentence", async () => {
+  vi.mocked(shell).mockResolvedValueOnce({Hints:{Left:"con",Right:"",Lines:["Please confirm."],
+    Words:[{Text:"confirm",Base:"confirm",Meaning:"确认；证实",IPA:"x",Phones:""}]}});
+  const view = render(<Guide />);
+  const main = await screen.findByRole("main");
+  fireEvent.mouseEnter(main);
+  expect(shell).toHaveBeenCalledWith("HoverGuide", true);
+  expect(view.container.querySelector(".gloss")?.textContent).toBe("确认");
+  expect(view.container.querySelector(".hint")?.getAttribute("title")).toContain("确认；证实");
+  fireEvent.click(view.container.querySelector(".example-text button")!);
+  expect(shell).toHaveBeenCalledWith("Inspect",expect.objectContaining({text:"Please",sentence:"Please confirm."}));
+  fireEvent.click(view.container.querySelector(".hint button")!);
+  expect(shell).toHaveBeenCalledWith("Inspect",expect.objectContaining({text:"confirm",sentence:""}));
+  fireEvent.mouseLeave(main);
+  expect(shell).toHaveBeenCalledWith("HoverGuide", false);
+});

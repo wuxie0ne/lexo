@@ -13,6 +13,7 @@ import (
 )
 
 const librarySchema = `
+CREATE TABLE IF NOT EXISTS lookup_parent(event TEXT PRIMARY KEY, parent TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS analyses(event TEXT, english TEXT, context TEXT, version INTEGER, data TEXT, PRIMARY KEY(event,english,context));
 CREATE TABLE IF NOT EXISTS terms(event TEXT, kind TEXT, term TEXT, PRIMARY KEY(event,kind,term));
 CREATE TABLE IF NOT EXISTS learning(kind TEXT, term TEXT, status TEXT, PRIMARY KEY(kind,term));`
@@ -20,6 +21,7 @@ CREATE TABLE IF NOT EXISTS learning(kind TEXT, term TEXT, status TEXT, PRIMARY K
 const version = 1
 
 type Record struct {
+	Parent  string `json:"parent,omitempty"`
 	Event   string `json:"event"`
 	Kind    string `json:"kind"`
 	Source  string `json:"source"`
@@ -53,7 +55,7 @@ func displayResult(kind, source, result string) string {
 
 func (s *Store) Library() (Library, error) {
 	lib := Library{Records: []Record{}, Terms: []Term{}}
-	rows, err := s.db.Query(`SELECT event,kind,source,result,created FROM records ORDER BY id DESC`)
+	rows, err := s.db.Query(`SELECT event,kind,source,result,created,coalesce(parent,'') FROM records LEFT JOIN lookup_parent USING(event) ORDER BY id DESC`)
 	if err != nil {
 		return lib, err
 	}
@@ -84,7 +86,7 @@ func (s *Store) Library() (Library, error) {
 	}
 	for rows.Next() {
 		var r Record
-		if err := rows.Scan(&r.Event, &r.Kind, &r.Source, &r.Result, &r.Created); err != nil {
+		if err := rows.Scan(&r.Event, &r.Kind, &r.Source, &r.Result, &r.Created, &r.Parent); err != nil {
 			return lib, err
 		}
 		r.Result = displayResult(r.Kind, r.Source, r.Result)
@@ -157,6 +159,9 @@ func (s *Store) Delete(event string) error {
 		return err
 	}
 	defer tx.Rollback()
+	if _, err := tx.Exec("DELETE FROM lookup_parent WHERE event=? OR parent=?", event, event); err != nil {
+		return err
+	}
 	for _, table := range []string{"terms", "analyses", "lines", "records"} {
 		if _, err := tx.Exec("DELETE FROM "+table+" WHERE event=?", event); err != nil {
 			return err

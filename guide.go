@@ -24,6 +24,8 @@ type Guide struct {
 type guideState struct {
 	sync.Mutex
 	view        Guide
+	hovered     bool
+	hoverEnd    time.Time
 	allow       model.FollowRule
 	epoch       int
 	revision    int
@@ -162,6 +164,15 @@ func (s *ShellService) rememberGuideOwner() {
 	}
 }
 
+func (s *ShellService) HoverGuide(inside bool) {
+	s.state.Lock()
+	defer s.state.Unlock()
+	if s.state.hovered && !inside {
+		s.state.hoverEnd = time.Now()
+	}
+	s.state.hovered = inside
+}
+
 func (s *ShellService) PinGuide(pinned bool) {
 	s.state.Lock()
 	if s.state.sample != nil {
@@ -214,6 +225,7 @@ func (s *ShellService) renderGuide() {
 	application.InvokeSync(func() {
 		v := s.CurrentGuide()
 		if len(v.Hints.Lines)+len(v.Hints.Words) == 0 {
+			s.HoverGuide(false)
 			hideGuide(s.guide)
 			s.guide.DispatchWailsEvent(&application.CustomEvent{Name: "guide:changed"})
 			return
@@ -280,7 +292,8 @@ func (s *ShellService) follow(done <-chan struct{}) {
 			current := guideOwner()
 			lostOwner = current != 0 && current != s.state.owner
 		}
-		if s.state.boost != "" && (lostOwner || !time.Now().Before(s.state.boostUntil)) {
+		hovered, hoverEnd := s.state.hovered, s.state.hoverEnd
+		if s.state.boost != "" && (lostOwner || (!hovered && !time.Now().Before(s.state.boostUntil))) {
 			s.state.boost = ""
 			s.state.owner = 0
 			if !pinned {
@@ -332,7 +345,7 @@ func (s *ShellService) follow(done <-chan struct{}) {
 			if unchanged >= 24 && !testing {
 				interval = 200 * time.Millisecond
 			}
-			if pinned || last.IsZero() || time.Since(last) < 8*time.Second || boost != "" {
+			if pinned || hovered || last.IsZero() || time.Since(last) < 8*time.Second || time.Since(hoverEnd) < 8*time.Second || boost != "" {
 				continue
 			}
 			last = time.Time{}

@@ -33,5 +33,9 @@ func (s *Store) SaveSettings(settings model.Settings) error {
 }
 
 func (s *Store) SaveLookup(event, source, result string) error {
-	return s.Record(event, "lookup", source, result, model.English(source, result))
+	return s.SaveSentenceLookup(event, source, result, "")
+}
+
+func (s *Store) SaveSentenceLookup(event, source, result, sentence string) error {
+	return s.record(event, "lookup", source, result, model.English(source, result), sentence)
 }

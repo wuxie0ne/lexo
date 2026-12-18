@@ -259,3 +259,19 @@ it("displays the bound shortcut and opens input without loading credentials", as
   fireEvent.click(screen.getByRole("button", { name: "退出 Lexo" }));
   expect(api).toHaveBeenCalledWith("QuitApp");
 });
+
+it("groups identical translations and keeps sentence lookups searchable and navigable", async () => {
+  const root = {event:"new",english:"Talk about it.",source:"谈谈它。",result:"Talk about it.",kind:"translation",created:2};
+  const word = {event:"w",parent:"old",english:"about",source:"about",result:"关于",kind:"lookup",created:3};
+  api.mockImplementation(async name => name === "Library" ?
+    {records:[word,root,{...root,event:"old",created:1}],terms:[]} : undefined);
+  const view = render(<Workspace />);
+  fireEvent.click(await screen.findByText("×2"));
+  expect(view.container.querySelectorAll("aside button")).toHaveLength(1);
+  expect(screen.getByLabelText("翻译记录")).toHaveValue("new");
+  fireEvent.change(screen.getByRole("searchbox"), {target:{value:"关于"}});
+  fireEvent.click(screen.getByText("×2"));
+  expect(screen.getByText("关于")).toBeVisible();
+  fireEvent.click(screen.getByText("← 返回原句"));
+  expect(screen.getByLabelText("翻译记录")).toHaveValue("old");
+});

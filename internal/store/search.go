@@ -66,6 +66,10 @@ func (s *Store) initSearch() error {
 	return tx.Commit()
 }
 func (s *Store) Record(id, kind, source, result, english string) error {
+	return s.record(id, kind, source, result, english, "")
+}
+
+func (s *Store) record(id, kind, source, result, english, sentence string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -76,6 +80,13 @@ func (s *Store) Record(id, kind, source, result, english string) error {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n > 0 {
+		if sentence != "" {
+			// Only link a lookup to a known sentence, never to unrelated recent input.
+			if _, err = tx.Exec(`INSERT INTO lookup_parent(event,parent)
+                SELECT ?,event FROM lines WHERE english=? ORDER BY rowid DESC LIMIT 1`, id, sentence); err != nil {
+				return err
+			}
+		}
 		if err = indexLines(tx, id, english); err != nil {
 			return err
 		}
@@ -133,6 +144,33 @@ type Hints struct {
 	Words       []assist.Word
 	Lines       []string
 	Left, Right string
+}
+
+// Avoid retrieving unrelated sentences through a single common context
+// word. A deliberate prefix search without surrounding text still works.
+func weakContext(words, prev, next []string, q string) bool {
+	if len(prev)+len(next) == 0 {
+		return false
+	}
+	common := ""
+	for _, w := range words {
+		if len(q) >= 2 && strings.HasPrefix(w, q) {
+			return false
+		}
+		if !slices.Contains(prev, w) && !slices.Contains(next, w) {
+			continue
+		}
+		switch w {
+		case "what", "who", "how", "why", "when", "where", "which", "the", "are", "was", "were", "and", "for", "you", "that", "this", "with", "can", "will", "have", "is", "a", "i", "to", "of", "in", "it", "do":
+			if common != "" && common != w {
+				return false
+			}
+			common = w
+		default:
+			return false
+		}
+	}
+	return common != "" && (q != "" || len(prev)+len(next) > 1)
 }
 
 func (s *Store) Hints(left, right, boost string, previous ...string) (Hints, error) {
@@ -211,8 +249,11 @@ func (s *Store) Hints(left, right, boost string, previous ...string) (Hints, err
 			hits[n-1].score++
 			continue
 		}
-		seen[key] = len(hits) + 1
 		words := token.FindAllString(key, -1)
+		if !boosted[key] && weakContext(words, prev, next, q) {
+			continue
+		}
+		seen[key] = len(hits) + 1
 		best := 0
 		for i, w := range words {
 			score := 0
@@ -247,7 +288,7 @@ func (s *Store) Hints(left, right, boost string, previous ...string) (Hints, err
 			best += 12
 		}
 		for _, w := range prev {
-			if strings.Contains(key, w) {
+			if slices.Contains(words, w) {
 				best += 5
 			}
 		}
@@ -296,7 +337,8 @@ func (s *Store) Hints(left, right, boost string, previous ...string) (Hints, err
 			}
 			w, _ := assist.Exact(best)
 			pos := 0
-			if len(h.Words) > 0 && h.Words[0].Text == q {
+			// A matching neighbour can disambiguate short abbreviations.
+			if len(h.Words) > 0 && h.Words[0].Text == q && (len(q) > 2 || priority < 2 || b != "") {
 				pos++
 			}
 			h.Words = slices.DeleteFunc(h.Words, func(v assist.Word) bool { return v.Text == best })
@@ -319,7 +361,9 @@ func (s *Store) Hints(left, right, boost string, previous ...string) (Hints, err
 			present[w] = true
 		}
 		words := h.Words
-		if words[0].Text == q {
+		if words[1].Text == q {
+			words = words[2:]
+		} else if words[0].Text == q {
 			words = words[1:]
 		}
 		sort.SliceStable(words, func(i, j int) bool { return present[words[i].Text] && !present[words[j].Text] })

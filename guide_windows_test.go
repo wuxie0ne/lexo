@@ -158,10 +158,10 @@ func checkGuide(s *ShellService, painted, measured <-chan struct{}) error {
 		return err
 	}
 	s.DismissGuide()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
 	editor := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWindowsEditCaret$")
-	editor.Env = append(os.Environ(), "LEXO_GUIDE_FIXTURE_DIR=", "LEXO_EDIT_FIXTURE=1")
+	editor.Env = append(os.Environ(), "LEXO_GUIDE_FIXTURE_DIR=", "LEXO_EDIT_FIXTURE=1", "LEXO_GUIDE_HOST=1")
 	editor.Stdout, editor.Stderr = os.Stdout, os.Stderr
 	if err := editor.Start(); err != nil {
 		return err
@@ -244,6 +244,23 @@ func checkGuide(s *ShellService, painted, measured <-chan struct{}) error {
 				return err
 			}
 			fmt.Println("Pause and immediate resume restored suggestions without another keystroke")
+			s.guide.ExecJS(`document.querySelector(".guide").dispatchEvent(new MouseEvent("mouseover",{bubbles:true}))`)
+			time.Sleep(8500 * time.Millisecond)
+			if !s.guide.IsVisible() || !focused() {
+				return fmt.Errorf("hover failed to prevent idle dismissal")
+			}
+			s.guide.ExecJS(`document.querySelector(".guide").dispatchEvent(new MouseEvent("mouseout",{bubbles:true}))`)
+			time.Sleep(500 * time.Millisecond)
+			if !s.guide.IsVisible() {
+				return fmt.Errorf("no grace period on mouse leave")
+			}
+			for end := time.Now().Add(9 * time.Second); s.guide.IsVisible() && time.Now().Before(end); {
+				time.Sleep(100 * time.Millisecond)
+			}
+			if s.guide.IsVisible() {
+				return fmt.Errorf("idle dismissal did not resume")
+			}
+			fmt.Println("Hover paused idle dismissal and mouse leave restarted countdown")
 			s.configure(nil)
 			for attempt := 0; attempt < 2; attempt++ {
 				s.toggle()

@@ -319,3 +319,28 @@ html:has(.workspace, .insight), body:has(.workspace, .insight) {
 .insight .study section p, .insight .study .study-meaning { font-size: 14px; }
 .insight .study button.term { font-size: 16px; }
 .insight .study > button, .insight .study > select { font-size: 14px; }
+
+.workspace .history-count {
+  float: right;
+  margin-left: 6px;
+  font-size: 13px;
+  color: var(--accent);
+}
+.history-links:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  align-items: center;
+}
+.history-links details { width: 100%; }
+.history-links summary { cursor: pointer; color: var(--secondary); font-size: 14px; }
+.history-links select, .history-links button {
+  background: var(--soft);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+  margin: 3px 4px 3px 0;
+}
+.history-links button[aria-pressed=true] { color: var(--accent); border-color: currentColor; }

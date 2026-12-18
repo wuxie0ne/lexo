@@ -92,6 +92,12 @@ func TestWindowsEditCaret(t *testing.T) {
 		}
 		w32.SendMessage(field, w32.EM_SETSEL, caret, caret)
 		fmt.Println("fixture foreground", windows.GetForegroundWindow() == windows.HWND(parent), "field focus", w32.GetFocus() == field)
+		// The guide test calls toggle directly, without the foreground
+		// permission Windows normally gives a registered hotkey handler.
+		// Grant it only to the test host that launched this editor.
+		if os.Getenv("LEXO_GUIDE_HOST") == "1" && windows.GetForegroundWindow() == windows.HWND(parent) {
+			user32.NewProc("AllowSetForegroundWindow").Call(uintptr(os.Getppid()))
+		}
 		for w32.GetMessage(&m, 0, 0, 0) > 0 {
 			w32.TranslateMessage(&m)
 			w32.DispatchMessage(&m)
