@@ -44,8 +44,24 @@ export function DesktopInput() {
 
   useEffect(() => {
     const el = root.current!;
-    const resizeWindow = () =>
-      void shell("ResizeInput", Math.ceil(el.getBoundingClientRect().height));
+    // Never move or resize the WebView while an IME owns the composition.
+    let composing = false;
+    let lastHeight = 0;
+    const resizeWindow = () => {
+      if (composing) return;
+      const height = Math.ceil(el.getBoundingClientRect().height);
+      if (height > 0 && height !== lastHeight) {
+        lastHeight = height;
+        void shell("ResizeInput", height);
+      }
+    };
+    const start = () => { composing = true; };
+    const end = () => {
+      composing = false;
+      resizeWindow();
+    };
+    el.addEventListener("compositionstart", start);
+    el.addEventListener("compositionend", end);
     const resize = new ResizeObserver(resizeWindow);
     resize.observe(el);
     let version = 0;
@@ -56,19 +72,19 @@ export function DesktopInput() {
         .catch(() => { if (version === current) setError("无法读取最近输入"); });
     };
     const focus = () => {
-      el.querySelector("textarea")?.focus({ preventScroll: true });
-      resizeWindow();
+      if (!composing) el.querySelector("textarea")?.focus({ preventScroll: true });
     };
     const offFocus = Events.On("input:focus", focus);
     const offClose = Events.On("input:close", () => void close());
-    // Prepare each session while hidden, without attaching the IME to a
-    // hidden textarea. Also handle the first activation racing page startup.
     loadRecent();
-    if (document.hasFocus() && !document.hidden) focus();
+    resizeWindow();
+    focus();
     return () => {
       version++;
       offFocus();
       offClose();
+      el.removeEventListener("compositionstart", start);
+      el.removeEventListener("compositionend", end);
       resize.disconnect();
       window.clearTimeout(timer.current);
     };
@@ -78,7 +94,6 @@ export function DesktopInput() {
     <div ref={root} className="lexo-native">
       <InputWindow
         key={session}
-        autoFocus={false}
         recent={recent}
         onDraft={(text) => {
           draft.current = text;

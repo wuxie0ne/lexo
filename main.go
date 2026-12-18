@@ -66,7 +66,7 @@ func main() {
 	shell.guide = floating(app, "guide", 470, 132)
 	done := make(chan struct{})
 	defer close(done)
-	shell.input = floating(app, "input", 680, inputHostHeight)
+	shell.input = floating(app, "input", 680, 58)
 	shell.insight = floating(app, "insight", 408, 130)
 	for _, w := range []*application.WebviewWindow{shell.workspace, shell.input, shell.insight, shell.guide} {
 		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
@@ -201,6 +201,7 @@ type ShellService struct {
 	hotkey                           string
 	original                         target
 	screen                           *application.Screen
+	inputHeight                      int
 }
 
 func (s *ShellService) requestClose() {
@@ -208,9 +209,16 @@ func (s *ShellService) requestClose() {
 }
 
 func (s *ShellService) ResizeInput(height int) {
-	s.mu.Lock()
+	application.InvokeSync(func() {
+		s.inputHeight = max(58, height)
+		s.placeInput()
+	})
+}
+
+// Measure history while hidden and use that size before WebView2 gains focus.
+// Never reserve a blank native surface below the actual input.
+func (s *ShellService) placeInput() {
 	screen := s.screen
-	s.mu.Unlock()
 	if screen == nil {
 		screen = s.app.Screen.GetPrimary()
 	}
@@ -220,8 +228,10 @@ func (s *ShellService) ResizeInput(height int) {
 	a := screen.WorkArea
 	w := min(680, a.Width)
 	top := min(a.Height*2/3, max(0, a.Height-400))
-	bounds := application.Rect{X: a.X + (a.Width-w)/2, Y: a.Y + top, Width: w, Height: min(max(58, height), a.Height-top)}
-	application.InvokeSync(func() { fitInput(s.input, bounds, a.Height-top) })
+	bounds := application.Rect{X: a.X + (a.Width-w)/2, Y: a.Y + top, Width: w, Height: min(max(58, s.inputHeight), a.Height-top)}
+	if s.input.Bounds() != bounds {
+		s.input.SetBounds(bounds)
+	}
 }
 func (s *ShellService) Recent(session string) ([]string, error) {
 	s.db.StartSession(session)
@@ -273,10 +283,8 @@ func (s *ShellService) toggle() {
 		if screen == nil {
 			screen, _ = s.workspace.GetScreen()
 		}
-		s.mu.Lock()
 		s.screen = screen
-		s.mu.Unlock()
-		s.ResizeInput(58)
+		s.placeInput()
 		s.input.Show()
 		s.input.Focus()
 		s.input.DispatchWailsEvent(&application.CustomEvent{Name: "input:focus"})

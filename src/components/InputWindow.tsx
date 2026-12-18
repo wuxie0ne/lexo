@@ -11,7 +11,6 @@ import "./input.css";
 
 export interface InputProps {
   recent: string[];
-  autoFocus?: boolean;
   generate(text: string, progress: (v: string) => void, signal: AbortSignal): Promise<string>;
   inspect(text: string, candidate?: boolean): void;
   onDraft?(text: string): void;
@@ -21,7 +20,6 @@ export interface InputProps {
 
 export function InputWindow({
   recent,
-  autoFocus = true,
   generate,
   inspect,
   suggest,
@@ -44,22 +42,25 @@ export function InputWindow({
   const [partial, setPartial] = useState("");
   const [busy, setBusy] = useState<"generating" | "saving" | null>(null);
   const [error, setError] = useState("");
-  const matches = filterRecent(recent, draft);
+  // Keep the rows under the editor stable while the IME owns the caret.
+  const [ime, setIme] = useState<string[] | null>(null);
+  const matches = ime ?? filterRecent(recent, draft);
   const text = matches[browse] ?? draft;
   const items = busy ? [] : matches;
   const active = browse;
 
   useLayoutEffect(() => {
+    if (ime) return;
     const node = editor.current!;
     node.style.height = "auto";
     node.style.height = `${node.scrollHeight}px`;
     selected.current?.scrollIntoView?.({ block: "nearest" });
-  }, [text, active, partial]);
+  }, [text, active, partial, ime]);
 
-  const [ime, setIme] = useState(false);
   const [words, setWords] = useState<Word[]>([]);
   useEffect(() => {
-    if (ime || !suggest || !draft.trim() || busy || browse >= 0) {
+    if (ime) return;
+    if (!suggest || !draft.trim() || busy || browse >= 0) {
       setWords([]);
       return;
     }
@@ -83,7 +84,7 @@ export function InputWindow({
 
   function reset(value: string) {
     request.current?.abort();
-    setWords([]);
+    if (!composing.current) setWords([]);
     setDraft(value);
     setBrowse(-1);
     setPartial("");
@@ -168,7 +169,7 @@ export function InputWindow({
     <section className="lexo-input">
       <textarea
         ref={editor}
-        autoFocus={autoFocus}
+        autoFocus
         rows={1}
         placeholder="输入中文或英文…"
         spellCheck={false}
@@ -180,11 +181,12 @@ export function InputWindow({
         aria-activedescendant={items[active] ? `option-${active}` : undefined}
         onCompositionStart={() => {
           composing.current = true;
-          setIme(true);
+          setIme(matches);
         }}
         onCompositionEnd={(e) => {
           composing.current = false;
-          setIme(false);
+          setIme(null);
+          reset(e.currentTarget.value);
           onDraft?.(e.currentTarget.value);
         }}
         onChange={(e) => {

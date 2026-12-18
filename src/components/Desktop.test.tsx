@@ -154,33 +154,44 @@ it("cancels pending native generation on edit, Escape and hotkey close", async (
   expect(cancel).toHaveBeenCalledTimes(3);
 });
 
-it("waits for activation before focusing and keeps the first IME composition intact across history loading and reopen", async () => {
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+it("keeps Chinese input focused and defers native resizing until selection, including after reopen", async () => {
+  let measure!: () => void;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { measure = callback; }
+    observe() {}
+    disconnect() {}
+  });
   let loaded!: (rows: string[]) => void;
   call.mockImplementation((name: string) => name.endsWith(".Recent")
     ? new Promise<string[]>(resolve => { loaded = resolve; })
     : Promise.resolve([]));
-  try {
-    render(<DesktopInput />);
-    for (const text of ["床前", "明月光"]) {
-      const editor = screen.getByRole("textbox");
-      expect(editor).not.toHaveFocus();
-      act(() => events.get("input:focus")!());
-      expect(editor).toHaveFocus();
-      fireEvent.compositionStart(editor);
-      fireEvent.change(editor, { target: { value: "ming" } });
-      await act(async () => loaded(["ming tian"]));
-      fireEvent.keyDown(editor, { key: "Enter" });
-      expect(editor).toHaveFocus();
-      expect(editor).toHaveValue("ming");
-      expect(call.mock.calls.some(([name]) => name.endsWith(".Generate"))).toBe(false);
-      fireEvent.change(editor, { target: { value: text } });
-      fireEvent.compositionEnd(editor);
-      await act(async () => events.get("input:close")!());
-      expect(call).toHaveBeenCalledWith("main.ShellService.SaveDraft", expect.any(String), text);
-    }
-  } finally {
-    focus.mockRestore();
+  render(<DesktopInput />);
+  const sizes = () => call.mock.calls.filter(([name]) => name.endsWith(".ResizeInput"));
+  for (const [pinyin, text] of [["chuangqian", "床前"], ["mingyueguang", "明月光"]]) {
+    const editor = screen.getByRole("textbox");
+    const bounds = vi.spyOn(editor.closest(".lexo-native")!, "getBoundingClientRect");
+    bounds.mockReturnValue({ height: 180 } as DOMRect);
+    measure();
+    const before = sizes().length;
+    act(() => events.get("input:focus")!());
+    expect(editor).toHaveFocus();
+    fireEvent.compositionStart(editor);
+    fireEvent.change(editor, { target: { value: pinyin } });
+    await act(async () => loaded([pinyin]));
+    bounds.mockReturnValue({ height: 58 } as DOMRect);
+    measure();
+    fireEvent.keyDown(editor, { key: "Enter" });
+    expect(sizes()).toHaveLength(before);
+    expect(editor).toHaveFocus();
+    expect(editor).toHaveValue(pinyin);
+    expect(call.mock.calls.some(([name]) => name.endsWith(".Generate"))).toBe(false);
+    fireEvent.change(editor, { target: { value: text } });
+    fireEvent.compositionEnd(editor, {data: text});
+    measure();
+    expect(editor).toHaveValue(text);
+    expect(sizes().slice(before)).toEqual([["main.ShellService.ResizeInput", 58]]);
+    bounds.mockRestore();
+    await act(async () => events.get("input:close")!());
+    expect(call).toHaveBeenCalledWith("main.ShellService.SaveDraft", expect.any(String), text);
   }
 });
