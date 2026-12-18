@@ -17,6 +17,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/w32"
+	"github.com/wuxie0ne/english-learner/internal/model"
 	"github.com/wuxie0ne/english-learner/internal/store"
 	"golang.org/x/sys/windows"
 )
@@ -32,10 +33,13 @@ func TestMain(m *testing.M) {
 		return
 	}
 	if dir := os.Getenv("LEXO_GUIDE_FIXTURE_DIR"); dir != "" {
+		// ExitProcess can reenter Go via a Windows callback during WebView2
+		// teardown. Use the syscall wrapper after fixture defers have run.
 		if err := runGuideFixture(dir); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			windows.ExitProcess(1)
 		}
+		windows.ExitProcess(0)
 		return
 	}
 	os.Exit(m.Run())
@@ -84,6 +88,7 @@ func runGuideFixture(dir string) error {
 		return err
 	}
 	painted := make(chan struct{}, 1)
+	measured := make(chan struct{}, 1)
 	app := application.New(application.Options{
 		Name:    "LexoDesktopTest",
 		Assets:  application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
@@ -91,6 +96,12 @@ func runGuideFixture(dir string) error {
 		RawMessageHandler: func(w application.Window, msg string, _ *application.OriginInfo) {
 			if strings.HasPrefix(msg, "fixture:") {
 				fmt.Println(msg)
+			}
+			if w.Name() == "guide" && msg == "lexo-long-line-fit" {
+				select {
+				case measured <- struct{}{}:
+				default:
+				}
 			}
 			if w.Name() == "guide" && msg == "lexo-confirm-visible" {
 				select {
@@ -102,12 +113,20 @@ func runGuideFixture(dir string) error {
 	})
 	s := &ShellService{app: app, db: db}
 	app.RegisterService(application.NewService(s))
-	s.guide = floating(app, "guide", 470, 230)
+	s.guide = floating(app, "guide", 470, guideHeight)
+	s.input = floating(app, "input", 680, 58)
+	s.insight = floating(app, "insight", 408, 130)
 	s.workspace = s.guide
 	result := make(chan error, 1)
+	ready := guideRuntimeReady(s.guide)
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		go func() {
-			result <- checkGuide(s, painted)
+			select {
+			case <-ready:
+				result <- checkGuide(s, painted, measured)
+			case <-time.After(10 * time.Second):
+				result <- fmt.Errorf("guide runtime not ready")
+			}
 			app.Quit()
 		}()
 	})
@@ -122,7 +141,7 @@ func runGuideFixture(dir string) error {
 	}
 }
 
-func checkGuide(s *ShellService, painted <-chan struct{}) error {
+func checkGuide(s *ShellService, painted, measured <-chan struct{}) error {
 	if err := s.TestGuide(); err != nil {
 		return err
 	}
@@ -135,6 +154,9 @@ func checkGuide(s *ShellService, painted <-chan struct{}) error {
 		time.Sleep(100 * time.Millisecond)
 	}
 	fmt.Println("WebView2: dictionary preview rendered")
+	if err := checkGuideRows(s, measured); err != nil {
+		return err
+	}
 	s.DismissGuide()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -162,6 +184,10 @@ func checkGuide(s *ShellService, painted <-chan struct{}) error {
 		if s.guide.IsVisible() && s.CurrentGuide().Hints.Left == "please confi" {
 			s.guide.ExecJS(`(() => {
     const word = document.querySelector(".guide .hint button");
+    const list = document.querySelector(".guide-results");
+    if (!list || list.children.length < 3 || [...list.children].slice(0,3).some(row =>
+        Math.abs(row.getBoundingClientRect().height * 3 - list.getBoundingClientRect().height) > 1 ||
+        row.getBoundingClientRect().bottom > window.innerHeight + 1)) return;
     if (word?.textContent === "confirm" && word.querySelector(".repair")?.textContent === "r" &&
         word.getBoundingClientRect().width > 0 && document.visibilityState === "visible")
       window.chrome.webview.postMessage("lexo-confirm-visible");
@@ -192,6 +218,10 @@ func checkGuide(s *ShellService, painted <-chan struct{}) error {
 			if left < 0 || left > 16 || bottom < 0 || bottom > 28 {
 				return fmt.Errorf("expected lower-left guide, got %v in %v", b, a)
 			}
+			if b.Height != guideHeight {
+				return fmt.Errorf("unexpected guide height: %v", b)
+			}
+			fmt.Println("Fixed guide height and three-row viewport verified")
 			if !w32.IsWindowVisible(w32.HWND(uintptr(s.guide.NativeWindow()))) {
 				return fmt.Errorf("guide HWND hidden")
 			}
@@ -214,9 +244,120 @@ func checkGuide(s *ShellService, painted <-chan struct{}) error {
 				return err
 			}
 			fmt.Println("Pause and immediate resume restored suggestions without another keystroke")
-			return nil
+			s.configure(nil)
+			for attempt := 0; attempt < 2; attempt++ {
+				s.toggle()
+				until := time.Now().Add(2 * time.Second)
+				for !s.input.IsFocused() && time.Now().Before(until) {
+					time.Sleep(30 * time.Millisecond)
+				}
+				if !s.input.IsVisible() || !s.input.IsFocused() {
+					return fmt.Errorf("input did not focus on open %d", attempt+1)
+				}
+				s.requestClose()
+				until = time.Now().Add(2 * time.Second)
+				for (s.input.IsVisible() || !focused()) && time.Now().Before(until) {
+					time.Sleep(30 * time.Millisecond)
+				}
+				if s.input.IsVisible() || !focused() {
+					return fmt.Errorf("input close did not restore editor on open %d", attempt+1)
+				}
+			}
+			fmt.Println("Input opened, closed and restored editor focus twice")
+			return checkDoubleEnter(s)
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
 	return fmt.Errorf("live guide failed: %s, editor focused=%t, guide visible=%t", s.GuideTestStatus(), focused(), s.guide.IsVisible())
+}
+
+// Exercise React in the real WebView, without sending keys to another app.
+// Builtin English input passes through locally. No model credentials needed.
+func checkDoubleEnter(s *ShellService) error {
+	if err := s.db.SaveSettings(model.Settings{BuiltinTranslation: true}); err != nil {
+		return err
+	}
+	s.toggle()
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		s.input.ExecJS(`(() => {
+ const el=document.querySelector('textarea');
+ if (!el || !document.hasFocus() || document.activeElement!==el || window.sentPair) return;
+ window.sentPair=true;
+ Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'Please confirm.');
+ el.dispatchEvent(new Event('input',{bubbles:true}));
+ const enter=()=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+ setTimeout(()=>{enter();setTimeout(enter,120)},30);
+ })()`)
+		q := s.CurrentQuery()
+		if q.Analyze && q.Text == "Please confirm." && s.insight.IsVisible() && !s.input.IsVisible() {
+			lib, err := s.db.Library()
+			if err != nil {
+				return err
+			}
+			if len(lib.Records) != 1 || lib.Records[0].Event != q.Session {
+				return fmt.Errorf("expected one translation linked to analysis")
+			}
+			fmt.Println("Double Enter: one translation, input hidden, analysis open")
+			return nil
+		}
+		time.Sleep(80 * time.Millisecond)
+	}
+	return fmt.Errorf("double Enter did not open analysis: input focused=%t query=%+v", s.input.IsFocused(), s.CurrentQuery())
+}
+
+func TestInsightAnchorAcrossResizes(t *testing.T) {
+	area := application.Rect{X: -1600, Y: 20, Width: 1600, Height: 900}
+	pos := &store.InsightPosition{X: 120, Y: 70}
+	for _, height := range []int{130, 560, 220} {
+		b := positionedInsight(area, height, pos)
+		if b.X != -1480 || b.Y != 90 {
+			t.Fatal(b)
+		}
+	}
+	pos.X, pos.Y = 2100, 1100
+	b := positionedInsight(area, 560, pos)
+	if b.X+b.Width != 0 || b.Y+b.Height != 920 {
+		t.Fatal(b)
+	}
+}
+
+// Feed edits at the active polling interval, including a correction and a
+// single long result. Check both native bounds and the WebView viewport.
+func checkGuideRows(s *ShellService, measured <-chan struct{}) error {
+	before := s.guide.Bounds()
+	const sentence = "Could you please check the revised delivery schedule and confirm the meeting time?"
+	for _, left := range []string{"co", "con", "conf", "confi", "confim", "confi", "confir", "confirm", ""} {
+		h, err := s.db.Hints(left, "", "")
+		if err != nil {
+			return err
+		}
+		if len(left) > 3 || left == "" {
+			h.Lines = []string{sentence}
+		}
+		s.state.Lock()
+		s.state.sample = &Guide{Hints: h}
+		s.state.Unlock()
+		s.renderGuide()
+		time.Sleep(85 * time.Millisecond)
+		if b := s.guide.Bounds(); b != before || !s.guide.IsVisible() {
+			return fmt.Errorf("unstable guide at %q: %v -> %v", left, before, b)
+		}
+	}
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); {
+		s.guide.ExecJS(`(() => {
+ const list=document.querySelector(".guide-results"), text=list?.querySelector(".example-text");
+ if(text && list.children.length===1 && text.scrollWidth>text.clientWidth &&
+    Math.abs(list.firstElementChild.getBoundingClientRect().height*3-list.getBoundingClientRect().height)<1 &&
+    list.querySelector(".copy-action").getBoundingClientRect().right<=window.innerWidth)
+    window.chrome.webview.postMessage("lexo-long-line-fit");
+ })()`)
+		select {
+		case <-measured:
+			fmt.Println("Rapid edits and backspace preserved bounds; long sentence fits one row with actions")
+			return nil
+		case <-time.After(80 * time.Millisecond):
+		}
+	}
+	return fmt.Errorf("long sentence layout did not fit")
 }

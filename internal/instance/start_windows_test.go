@@ -49,3 +49,20 @@ func TestSecondLaunch(t *testing.T) {
 	}
 	next.Close()
 }
+
+func TestExitingProcess(t *testing.T) {
+	if exiting(uint32(os.Getpid())) {
+		t.Fatal("running process ignored")
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := uint32(cmd.Process.Pid)
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if !exiting(pid) {
+		t.Fatal("exited process still blocks launch")
+	}
+}

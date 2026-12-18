@@ -25,7 +25,7 @@ export interface Analysis {
   phonics: PhonicsSegment[];
   chunks: SentenceChunk[];
 }
-interface Page { text: string; context: string; analysis?: Analysis; failed?: boolean; scroll?: number }
+interface Page { text: string; context: string; analysis?: Analysis; failed?: string; scroll?: number }
 interface Props {
   english: string;
   translation?: string;
@@ -84,10 +84,15 @@ export function Study({ english, translation, event = "", preview = false, terms
     try {
       const data = await shell<Analysis>("Analyze", { event, english: target.text, context: target.context, root: english, preview });
       if (id !== generation.current) return;
-      setStack(prev => [...prev.slice(0, -1), { ...target, analysis: data, failed: false }]);
+      setStack(prev => [...prev.slice(0, -1), { ...target, analysis: data, failed: undefined }]);
       refresh?.();
-    } catch {
-      if (id === generation.current) setStack(prev => [...prev.slice(0, -1), { ...target, failed: true }]);
+    } catch (error) {
+      const message = String(error);
+      const failed = message.includes("API 地址") ? "请先在设置中填写 API 地址和默认模型。"
+        : message.includes("解析与原文不符") ? "模型返回的解析与原文不匹配。"
+        : message.includes("超时") ? "连接失败或超时，请检查模型服务。"
+        : message.match(/模型服务返回 HTTP [0-9]{3}/)?.[0] ?? "请检查解析模型配置或稍后重试。";
+      if (id === generation.current) setStack(prev => [...prev.slice(0, -1), { ...target, failed }]);
     } finally {
       if (id === generation.current) setLoading(false);
     }
@@ -139,6 +144,7 @@ export function Study({ english, translation, event = "", preview = false, terms
         {secondary && secondary !== page.text && <CopyButton text={secondary} label="复制中文" />}
       </div>
     </div>
+    {!loading && page.failed && <p role="alert">{page.failed}</p>}
     {loading ? <p role="status">解析中…</p> : !a && <button onClick={() => void analyze(page)}>{page.failed ? "解析失败，重试" : "查看解析"}</button>}
     {(kind === "word" || kind === "expression") && <Familiarity kind={kind} word={page.text} status={statuses[normalized]} refresh={refresh} />}
     {a && <>

@@ -26,17 +26,19 @@ it("renders a misspelled word without history and reports the diagnostic frame",
   expect(api).toHaveBeenCalledWith("DismissGuide");
 });
 
-it("keeps three suggestions for an exact match with a pinned sentence", async () => {
+it("keeps three suggestions for an exact match below the first matching sentence", async () => {
   vi.mocked(shell).mockResolvedValueOnce({
-    English: "Please confirm.", Source: "请确认。",
-    Hints: { Left: "confirm", Right: "", Lines: [], Words:
+    Hints: { Left: "confirm", Right: "", Lines: ["Please confirm."], Words:
       ["confirm", "confirmation", "confirmed"].map(Text => ({
         Text, Base: Text, Meaning: "", IPA: "", Phones: "",
       })),
     },
   });
   const view = render(<Guide />);
-  await screen.findByText("目标句");
+  await screen.findByText("本地联想");
+  await waitFor(() => expect(view.container.querySelector(".example")).toHaveTextContent("Please confirm."));
+  expect(view.container.querySelector(".guide-results > .example:first-child")).toBeTruthy();
+  expect(screen.queryByText("目标句")).toBeNull();
   expect(Array.from(view.container.querySelectorAll(".hint button"), b => b.textContent))
     .toEqual(["confirm", "confirmation", "confirmed"]);
 });
@@ -57,30 +59,36 @@ it("acknowledges real input separately from a preview", async () => {
   expect(api).not.toHaveBeenCalledWith("GuidePainted", 4);
 });
 
-it("sizes the native guide to its contents and releases the observer on close", async () => {
-  let measure!: () => void;
-  const disconnect = vi.fn();
-  vi.stubGlobal("ResizeObserver", class {
-    constructor(callback: () => void) { measure = callback; }
-    observe() {}
-    disconnect = disconnect;
+it("keeps the full sentence accessible without requesting a native resize", async () => {
+  const text = "Please confirm the meeting time and send us the revised agenda.";
+  vi.mocked(shell).mockResolvedValueOnce({
+    Hints: {Left:"",Right:"",Lines:[text],Words:[]},
   });
+  render(<Guide />);
+  expect(await screen.findByTitle(text)).toHaveTextContent(text);
+  fireEvent.click(screen.getByText("解析"));
+  expect(shell).toHaveBeenCalledWith("Inspect", expect.objectContaining({text,analyze:true}));
+  expect(shell).not.toHaveBeenCalledWith("ResizeGuide", expect.anything());
+});
+
+it("shows a sentence and two words first and retains overflow candidates", async () => {
+  vi.mocked(shell).mockResolvedValueOnce({
+    Hints: {Left:"con",Right:"",Lines:["Confirm it.","Confirm the time.","Confirm receipt."],
+      Words:["confirm","confirmation","confirmed"].map(Text => ({Text,Base:Text,Meaning:"确认",IPA:"x",Phones:""}))},
+  });
+  render(<Guide />);
+  const list = await screen.findByLabelText("联想候选");
+  expect(Array.from(list.children, row => row.className)).toEqual(
+    ["example","hint","hint","example","example","hint"]);
+  expect(list.children[1]).toHaveTextContent("/x/");
+});
+
+it("toggles the local guide pin independently of the insight window", async () => {
   const api = vi.mocked(shell);
-  api.mockResolvedValueOnce({
-    English: "Please confirm.", Source: "请确认。",
-    Hints: { Left: "", Right: "", Lines: [], Words: [] },
-  });
-  const view = render(<Guide />);
-  const panel = await screen.findByRole("main");
-  await waitFor(() => expect(measure).toBeTypeOf("function"));
-  const bounds = vi.spyOn(panel, "getBoundingClientRect");
-  for (const height of [72.3, 72.3, 131, 0, 72]) {
-    bounds.mockReturnValue({ height } as DOMRect);
-    measure();
-  }
-  expect(api.mock.calls.filter(([name]) => name === "ResizeGuide")).toEqual([
-    ["ResizeGuide", 73], ["ResizeGuide", 131], ["ResizeGuide", 72],
-  ]);
-  view.unmount();
-  expect(disconnect).toHaveBeenCalled();
+  api.mockResolvedValueOnce({Pinned:true, Hints:{Left:"",Right:"",Lines:["Please confirm."],Words:[]}});
+  render(<Guide />);
+  const pin = await screen.findByRole("button", {name:"固定本地联想"});
+  expect(pin).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(pin);
+  expect(api).toHaveBeenCalledWith("PinGuide", false);
 });

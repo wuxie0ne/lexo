@@ -127,3 +127,22 @@ it("waits for Chinese IME confirmation and clears stale suggestions on edit", as
   fireEvent.change(editor, {target:{value:"新"}});
   expect(screen.queryByText("confirm")).toBeNull();
 });
+
+it("merges translated sentences with drafts once and preserves the browsing snapshot", async () => {
+  const line = "Please confirm the meeting time.";
+  const sentences = vi.fn(async () => [line, "Please contact us."]);
+  render(<InputWindow recent={[line.toLowerCase(), "Please continue"]} generate={vi.fn()}
+    inspect={vi.fn()} close={vi.fn()} sentences={sentences} />);
+  const editor = screen.getByRole("textbox");
+  fireEvent.compositionStart(editor);
+  fireEvent.change(editor, {target: {value: "please co"}});
+  await new Promise(resolve => setTimeout(resolve, 130));
+  expect(sentences).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(editor);
+  await screen.findByText("Please contact us.");
+  expect(screen.getAllByRole("option")).toHaveLength(3);
+  fireEvent.keyDown(editor, {key:"ArrowDown"});
+  expect(editor).toHaveValue(line);
+  fireEvent.keyDown(editor, {key:"ArrowUp"});
+  expect(editor).toHaveValue("please co");
+});

@@ -7,19 +7,22 @@ html:has(.guide), body:has(.guide) {
   color-scheme: light dark;
   color: light-dark(#182033, #f6f8ff);
   background: linear-gradient(115deg, #ffffff12, transparent 65%),
-    light-dark(rgb(250 251 255 / 65%), rgb(18 21 30 / 58%));
+    light-dark(rgb(250 251 255 / 83%), rgb(18 21 30 / 78%));
   border: 1px solid light-dark(#22355622, #ffffff24);
   box-shadow: inset 0 1px #ffffff14;
-  max-height: 230px;
-  scrollbar-width: thin;
-  overflow: auto;
-  padding: 7px 14px 9px;
-  font: 15px/1.45 system-ui;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: 26px minmax(0, 1fr);
+  gap: 6px;
+  overflow: hidden;
+  padding: 7px 8px;
+  font: 16px/1.5 var(--ui-font);
   overflow-wrap: anywhere;
 }
 .guide header {
   display: flex;
-  gap: 14px;
+  gap: 4px;
+  padding: 0 8px;
   align-items: center;
   font-size: 13px;
 }
@@ -45,14 +48,9 @@ html:has(.guide), body:has(.guide) {
   fill: currentColor;
   stroke: currentColor;
 }
-.guide section {
-  font-size: 21px;
-  font-weight: 500;
-  margin: 6px 0;
-  white-space: pre-wrap;
-}
 .guide small {
-  opacity: 0.86;
+  font-size: 14px;
+  opacity: 0.9;
 }
 .guide .active {
   background: #5796ff22;
@@ -72,12 +70,14 @@ html:has(.guide), body:has(.guide) {
 .guide .hint {
   display: flex;
   gap: 8px;
-  align-items: baseline;
+  align-items: center;
 }
 .guide .spelling {
   flex-shrink: 0;
-  max-width: 55%;
-  font-weight: 550;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
 }
 .guide .hint small {
   overflow: hidden;
@@ -86,29 +86,80 @@ html:has(.guide), body:has(.guide) {
 }
 .guide .hint .gloss {
   flex: 1;
+  min-width: 25%;
 }
 .guide .hint,
 .guide .example {
-  margin-top: 5px;
+  height: calc(100% / 3);
+  scroll-snap-align: start;
+  white-space: nowrap;
+  padding: 0 6px;
+  border-radius: 5px;
 }
-.guide .example {
-  opacity: 0.9;
-  animation: arrive 0.15s ease;
+.guide-results {
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
 }
-@keyframes arrive {
-  from {
-    transform: translateY(5px);
-    opacity: 0.2;
-  }
+.guide-results > :hover {
+  background: light-dark(#1428550b, #ffffff0b);
 }
-@media (prefers-reduced-motion: reduce) {
-  .guide .example {
-    animation: none;
-  }
+.guide header button[aria-label="关闭悬浮窗"] {
+  width: 26px;
+  height: 26px;
+  margin: -3px -7px -3px 0;
+  border-radius: 6px;
+  font-size: 18px;
+  line-height: 1;
 }
+.guide header button[aria-label="关闭悬浮窗"]:hover {
+  background: light-dark(#172a4915, #ffffff22);
+  text-decoration: none;
+}
+
 .guide .example {
   display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
   gap: 6px;
+  align-items: center;
+  font-size: 18px;
+  line-height: 24px;
 }
+.guide .example-text {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.guide .example > button { flex: none; }
+.guide .example .speak svg { stroke-width: 1.7; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.guide .example .speak { min-width: 24px; min-height: 24px; }
+.guide .example .speak svg { display: block; margin: auto; }
+.guide .example .analyze-line {
+  padding: 0 6px;
+  line-height: 24px;
+  font-size: 13px;
+  border-radius: 5px;
+  color: light-dark(#20489d,#bbd4ff);
+  background: light-dark(#1a428c10,#93bbff1a);
+}
+
+.guide header .guide-pin {
+  display: grid; place-items: center; width: 26px; height: 26px;
+  margin: -3px 0; border-radius: 6px;
+}
+.guide .guide-pin svg {
+  width: 17px; height: 17px; stroke: currentColor; fill: none;
+  stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round;
+  transform: rotate(38deg); pointer-events: none;
+}
+.guide .guide-pin:hover { background: light-dark(#172a4915,#ffffff22); }
+.guide .guide-pin[aria-pressed=true], .insight-title .insight-pin[aria-pressed=true] {
+  color: light-dark(#1746aa,#b9d3ff);
+  background: light-dark(#255bde21,#729aff42);
+}
+.guide .guide-pin[aria-pressed=true] svg { transform: none; fill: currentColor; }

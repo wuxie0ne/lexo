@@ -39,6 +39,18 @@ type Library struct {
 	Terms   []Term   `json:"terms"`
 }
 
+// Older offline translations sometimes contain subtitle music markers.
+// Keep raw records intact and preserve symbols supplied by the writer.
+func displayResult(kind, source, result string) string {
+	const notes = "♪♫♬♩"
+	if (kind == "translation" || kind == "lookup") && !strings.ContainsAny(source, notes) && strings.ContainsAny(result, notes) {
+		if clean := strings.Trim(result, notes+" \t\r\n"); clean != "" {
+			return clean
+		}
+	}
+	return result
+}
+
 func (s *Store) Library() (Library, error) {
 	lib := Library{Records: []Record{}, Terms: []Term{}}
 	rows, err := s.db.Query(`SELECT event,kind,source,result,created FROM records ORDER BY id DESC`)
@@ -75,6 +87,7 @@ func (s *Store) Library() (Library, error) {
 		if err := rows.Scan(&r.Event, &r.Kind, &r.Source, &r.Result, &r.Created); err != nil {
 			return lib, err
 		}
+		r.Result = displayResult(r.Kind, r.Source, r.Result)
 		r.English = r.Result
 		if r.Kind == "lookup" {
 			r.English = model.English(r.Source, r.Result)
@@ -190,6 +203,7 @@ func (s *Store) Analyze(ctx context.Context, q model.Study, fetch func(context.C
 	if err != nil {
 		return a, err
 	}
+	result = displayResult(kind, source, result)
 	if kind == "lookup" {
 		result = model.English(source, result)
 	}

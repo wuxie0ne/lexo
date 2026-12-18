@@ -1,6 +1,6 @@
 import { CopyButton } from "./CopyButton";
 import { Events } from "@wailsio/runtime";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { shell } from "../api/lexo";
 import { Play } from "./Study";
 import { letters, matches } from "./align";
@@ -14,10 +14,9 @@ export type Word = {
   Base: string;
 };
 type GuideView = {
+  Pinned?: boolean;
   TestID?: number;
   LiveID?: number;
-  English: string;
-  Source: string;
   Hints: {
     Left: string;
     Right: string;
@@ -133,10 +132,8 @@ function Line({
   );
 }
 export function Guide() {
-  const panel = useRef<HTMLElement>(null);
+  const results = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<GuideView>();
-  const [examples, setExamples] = useState<string[]>([]);
-  const [detail, setDetail] = useState(0);
   useEffect(() => {
     let version = 0;
     function sync() {
@@ -162,58 +159,50 @@ export function Guide() {
     });
     return () => cancelAnimationFrame(frame);
   }, [view?.TestID, view?.LiveID]);
-  useEffect(() => {
-    setDetail(0);
-    const a = setTimeout(() => setDetail(1), 800),
-      b = setTimeout(() => setDetail(2), 2000);
-    return () => {
-      clearTimeout(a);
-      clearTimeout(b);
-    };
-  }, [view]);
-  useEffect(() => {
-    const lines = view?.Hints.Lines;
-    if (lines?.length || !view?.Hints.Left) {
-      setExamples(lines ?? []);
-      return;
+  const { Left = "", Right = "", Words, Lines } = view?.Hints ?? {};
+  useLayoutEffect(() => {
+    const list = results.current;
+    if (!list) return;
+    list.scrollTop = 0;
+    for (const text of list.querySelectorAll<HTMLElement>(".example-text")) {
+      const active = text.querySelector<HTMLElement>(".active");
+      // Move only when the highlighted word leaves the visible range.
+      if (!active || active.offsetLeft < text.scrollLeft) text.scrollLeft = 0;
+      if (active && active.offsetLeft + active.offsetWidth > text.scrollLeft + text.clientWidth)
+        text.scrollLeft = Math.max(0, active.offsetLeft - text.clientWidth / 3);
     }
-    const timer = setTimeout(() => setExamples([]), 500);
-    return () => clearTimeout(timer);
-  }, [view]);
-  const visible = !!(view?.English || view?.Hints.Words?.length || view?.Hints.Lines?.length);
-  useEffect(() => {
-    if (!visible || !panel.current || typeof ResizeObserver === "undefined") return;
-    const el = panel.current;
-    let last = 0;
-    const observer = new ResizeObserver(() => {
-      const height = Math.ceil(el.getBoundingClientRect().height);
-      if (height > 0 && height !== last) {
-        last = height;
-        void shell("ResizeGuide", height);
-      }
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [visible]);
-  if (!view || !visible) return null;
-  const {
-    English,
-    Source,
-    Hints: { Left, Right, Words },
-  } = view;
+  }, [Left, Right, Lines?.[0], Words?.[0]?.Text]);
+  if (!view || (!Words?.length && !Lines?.length)) return null;
   const line = (text: string) => <Line text={text} left={Left} right={Right} />;
+  const examples = (Lines ?? []).map(t => (
+    <div className="example" key={`sentence:${t}`}>
+      <span className="example-text" title={t}>{line(t)}</span>
+      <button className="analyze-line" title="使用解析模型分析这条英文"
+        onClick={() => void shell("Inspect", {id: crypto.randomUUID(), text: t, analyze: true})}>
+        解析
+      </button>
+      <Play text={t} />
+      <CopyButton text={t} label="复制例句" compact />
+    </div>
+  ));
+  const words = (Words ?? []).map(w => (
+    <div className="hint" key={`word:${w.Text}`}>
+      <span className="spelling" title={w.Text}>{line(w.Text)}</span>
+      <Reading word={w} left={Left} right={Right} />
+      <small className="gloss" title={w.Meaning}>{w.Meaning}</small>
+    </div>
+  ));
   return (
-    <main className="guide" ref={panel}>
+    <main className="guide">
       <header>
         <span style={{ "--wails-draggable": "drag" } as React.CSSProperties}>
-          {view.TestID ? "本地联想 · 测试" : English ? "目标句" : "本地联想"}
+          {view.TestID ? "本地联想 · 测试" : "本地联想"}
         </span>
-        {English && (
-          <>
-            <Play key={English} text={English} />
-            <CopyButton text={English} label="复制英文" />
-          </>
-        )}
+        {!view.TestID && <button className="guide-pin" aria-pressed={!!view.Pinned}
+          aria-label="固定本地联想" title={view.Pinned ? "取消固定" : "固定在最上层"}
+          onClick={() => void shell("PinGuide", !view.Pinned)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8M9 3v6l-4 4v2h14v-2l-4-4V3M12 15v6"/></svg>
+        </button>}
         <button
           aria-label="关闭悬浮窗"
           onClick={() => void shell("DismissGuide")}
@@ -221,25 +210,12 @@ export function Guide() {
           ×
         </button>
       </header>
-      {English && (
-        <>
-          <section>{line(English)}</section>
-          <small>{Source}</small>
-        </>
-      )}
-      {Words?.map((w) => (
-        <div className="hint" key={w.Text}>
-          <span className="spelling">{line(w.Text)}</span>
-          {detail > 0 && <Reading word={w} left={Left} right={Right} />}
-          {(!English || detail > 1) && <small className="gloss" title={w.Meaning}>{w.Meaning}</small>}
-        </div>
-      ))}
-      {examples.map((t) => (
-        <div className="example" key={t}>
-          <span>{line(t)}</span>
-          <CopyButton text={t} label="复制例句" compact />
-        </div>
-      ))}
+      <div className="guide-results" ref={results} aria-label="联想候选">
+        {examples[0]}
+        {words.slice(0, 2)}
+        {examples.slice(1)}
+        {words.slice(2)}
+      </div>
     </main>
   );
 }

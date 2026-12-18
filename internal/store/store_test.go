@@ -85,3 +85,29 @@ func TestDeliveryAndRetention(t *testing.T) {
 		t.Fatal(n, err)
 	}
 }
+
+func TestInsightPositionAcrossRestarts(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pos, err := s.InsightPosition(); err != nil || pos != nil {
+		t.Fatal(pos, err)
+	}
+	want := InsightPosition{Screen: "external", X: 123, Y: 45}
+	if err := s.SaveInsightPosition(want); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if pos, err := s.InsightPosition(); err != nil || pos == nil || *pos != want {
+		t.Fatal(pos, err)
+	}
+}

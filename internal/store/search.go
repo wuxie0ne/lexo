@@ -11,13 +11,14 @@ import (
 
 var splitSentence = regexp.MustCompile("[^.!?\n]+[.!?]*")
 var token = regexp.MustCompile("[a-z]+")
+var shortSentence = regexp.MustCompile("^[A-Za-z]+[.!?]+$")
 var before = regexp.MustCompile("[a-z]+$")
 var after = regexp.MustCompile("^[a-z]+")
 
 func indexLines(tx *sql.Tx, id, text string) error {
 	for _, line := range splitSentence.FindAllString(text, -1) {
 		line = strings.TrimSpace(line)
-		if len(strings.Fields(line)) < 2 {
+		if len(strings.Fields(line)) < 2 && !shortSentence.MatchString(line) {
 			continue
 		}
 		if _, err := tx.Exec("INSERT INTO lines(event,english) VALUES(?,?)", id, line); err != nil {
@@ -27,8 +28,13 @@ func indexLines(tx *sql.Tx, id, text string) error {
 	return nil
 }
 func (s *Store) initSearch() error {
-	var count int
-	if err := s.db.QueryRow("select count(*) from sqlite_master where name='lines'").Scan(&count); err != nil || count != 0 {
+	// Index v2 strips generated music markers from old translations. Rebuild
+	// atomically from records so existing translations are available too.
+	var count, version int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if err := s.db.QueryRow("select count(*) from sqlite_master where name='lines'").Scan(&count); err != nil || (count != 0 && version >= 2) {
 		return err
 	}
 	lib, err := s.Library()
@@ -40,6 +46,14 @@ func (s *Store) initSearch() error {
 		return err
 	}
 	defer tx.Rollback()
+	if _, err = tx.Exec("DROP TABLE IF EXISTS lines"); err != nil {
+		return err
+	}
+	if version < 2 {
+		if _, err = tx.Exec("PRAGMA user_version = 2"); err != nil {
+			return err
+		}
+	}
 	if _, err = tx.Exec("CREATE VIRTUAL TABLE lines USING fts5(event UNINDEXED,english,prefix='2 3 4')"); err != nil {
 		return err
 	}
@@ -69,13 +83,59 @@ func (s *Store) Record(id, kind, source, result, english string) error {
 	return tx.Commit()
 }
 
+// SentenceSuggestions matches an ordered phrase with a partial last word.
+// Only ASCII tokens reach MATCH, never an arbitrary user expression.
+func (s *Store) SentenceSuggestions(input string) ([]string, error) {
+	lines := []string{}
+	input = strings.TrimSpace(strings.ToLower(input))
+	if len(input) < 2 || len(input) > 256 || strings.IndexFunc(input, func(r rune) bool { return r > 127 && r != '’' }) >= 0 {
+		return lines, nil
+	}
+	words := token.FindAllString(input, -1)
+	if len(words) == 0 {
+		return lines, nil
+	}
+	phrase := strings.Join(words, " ")
+	rows, err := s.reader.Query(`SELECT english FROM (
+ SELECT english,rowid AS id FROM lines WHERE lines MATCH ? ORDER BY rowid DESC LIMIT 56
+ ) ORDER BY (instr(lower(english),?)=1) DESC,id DESC`, `"`+phrase+`"*`, input)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			return nil, err
+		}
+		key := strings.ToLower(line)
+		if !seen[key] {
+			lines = append(lines, line)
+			seen[key] = true
+		}
+		if len(lines) == 3 {
+			break
+		}
+	}
+	return lines, rows.Err()
+}
+
+// SentenceEvent associates guide analysis with the latest matching history
+// item. Analyze still validates the full root before writing to that item.
+func (s *Store) SentenceEvent(text string) string {
+	var event string
+	_ = s.reader.QueryRow("SELECT event FROM lines WHERE english=? ORDER BY rowid DESC LIMIT 1", text).Scan(&event)
+	return event
+}
+
 type Hints struct {
 	Words       []assist.Word
 	Lines       []string
 	Left, Right string
 }
 
-func (s *Store) Hints(left, right, exclude string, previous ...string) (Hints, error) {
+func (s *Store) Hints(left, right, boost string, previous ...string) (Hints, error) {
 	h := Hints{Left: left, Right: right, Lines: []string{}, Words: []assist.Word{}}
 	l, r := strings.ToLower(left), strings.ToLower(right)
 	a, b := before.FindString(l), after.FindString(r)
@@ -101,6 +161,9 @@ func (s *Store) Hints(left, right, exclude string, previous ...string) (Hints, e
 		keys = append(keys, "\""+w.Base+"\"")
 	}
 	if len(keys) == 0 {
+		if boost != "" {
+			h.Lines = []string{boost}
+		}
 		return h, nil
 	}
 	// Limit each FTS posting list before scoring. A common prefix must not
@@ -134,8 +197,9 @@ func (s *Store) Hints(left, right, exclude string, previous ...string) (Hints, e
 	}
 	var hits []hit
 	seen := map[string]int{}
-	for _, line := range splitSentence.FindAllString(exclude, -1) {
-		seen[strings.ToLower(strings.TrimSpace(line))] = -1
+	boosted := map[string]bool{}
+	for _, line := range splitSentence.FindAllString(boost, -1) {
+		boosted[strings.ToLower(strings.TrimSpace(line))] = true
 	}
 	for rows.Next() {
 		var line string
@@ -143,10 +207,8 @@ func (s *Store) Hints(left, right, exclude string, previous ...string) (Hints, e
 			return h, err
 		}
 		key := strings.ToLower(line)
-		if n := seen[key]; n != 0 {
-			if n > 0 {
-				hits[n-1].score += 1
-			}
+		if n := seen[key]; n > 0 {
+			hits[n-1].score++
 			continue
 		}
 		seen[key] = len(hits) + 1
@@ -180,10 +242,17 @@ func (s *Store) Hints(left, right, exclude string, previous ...string) (Hints, e
 				best = score
 			}
 		}
+		// Prefer a matching sentence opening to incidental word matches.
+		if len(left) >= 2 && strings.HasPrefix(key, strings.ToLower(strings.TrimSpace(left))) && strings.TrimSpace(left) != "" {
+			best += 12
+		}
 		for _, w := range prev {
 			if strings.Contains(key, w) {
 				best += 5
 			}
+		}
+		if boosted[key] {
+			best += 20
 		}
 		for i, t := range previous {
 			if line == t {
@@ -235,13 +304,13 @@ func (s *Store) Hints(left, right, exclude string, previous ...string) (Hints, e
 			h.Words = h.Words[:min(3, len(h.Words))]
 			return true
 		}
-		if !promote(exclude, true) && len(h.Lines) > 0 {
+		if !promote(boost, true) && len(h.Lines) > 0 {
 			promote(h.Lines[0], false)
 		}
 	}
 	// Use the best sentence to disambiguate similar spellings mid-edit.
-	if len(h.Words) > 1 && (len(h.Lines) > 0 || exclude != "") {
-		context := strings.ToLower(exclude)
+	if len(h.Words) > 1 && (len(h.Lines) > 0 || boost != "") {
+		context := strings.ToLower(boost)
 		if len(h.Lines) > 0 {
 			context += " " + strings.ToLower(h.Lines[0])
 		}

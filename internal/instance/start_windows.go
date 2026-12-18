@@ -30,12 +30,25 @@ var inspectWindow = windows.NewCallback(func(hwnd windows.HWND, param *scan) uin
 	windowText.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
 	var pid uint32
 	windows.GetWindowThreadProcessId(hwnd, &pid)
-	if param.seen.match(pid, windows.UTF16ToString(class[:]), windows.UTF16ToString(title[:])) {
+	if param.seen.match(pid, windows.UTF16ToString(class[:]), windows.UTF16ToString(title[:])) && !exiting(pid) {
 		param.pid = pid
 		return 0
 	}
 	return 1
 })
+
+// A process in ExitProcess may still own hidden windows while DLLs detach.
+// Keep blocking on an unknown status, including access denied.
+func exiting(pid uint32) bool {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return errors.Is(err, windows.ERROR_INVALID_PARAMETER)
+	}
+	defer windows.CloseHandle(h)
+	var code uint32
+	const stillActive = 259
+	return windows.GetExitCodeProcess(h, &code) == nil && code != stillActive
+}
 
 func workspacePID() uint32 {
 	state := scan{seen: make(windowsByPID)}

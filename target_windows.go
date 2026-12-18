@@ -85,3 +85,9 @@ func present(w *application.WebviewWindow) {
 // applications can still deny access and are reported by readCaret.
 func guidePermission() string { return "" }
 func requestGuidePermission() {}
+
+// WebView2 and IME DLL teardown may callback into Go. Use the syscall
+// wrapper after runDesktop has completed its deferred cleanup.
+func finishDesktop() { windows.ExitProcess(0) }
+
+func guideOwner() uintptr { return uintptr(windows.GetForegroundWindow()) }

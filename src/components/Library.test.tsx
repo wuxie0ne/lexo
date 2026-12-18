@@ -68,7 +68,7 @@ it("searches and navigates both ways without auto-enrolment, then learns and del
   fireEvent.change(search, { target: { value: "请" } });
   fireEvent.click(screen.getByText("请检查。"));
   fireEvent.click(screen.getByText("check"));
-  expect(api.mock.calls.every(([method]) => method === "Library")).toBe(true);
+  expect(api.mock.calls.every(([method]) => method === "Library" || method === "Shortcut")).toBe(true);
   await act(async () => fireEvent.click(screen.getByText("加入学习")));
   expect(api).toHaveBeenCalledWith("Learn", "word", "check", "review");
   fireEvent.click(screen.getByText("Please check."));
@@ -245,4 +245,17 @@ it("lets a dictionary user mark a word and revisit its definition without analys
   expect(screen.getByText("确认")).toBeVisible();
   expect(screen.getByText("复制英文")).toBeVisible();
   expect(api.mock.calls.some(([name]) => name === "Analyze")).toBe(false);
+});
+
+it("displays the bound shortcut and opens input without loading credentials", async () => {
+  api.mockImplementation(async method => {
+    if (method === "Library") return { records: [], terms: [] };
+    if (method === "Shortcut") return "Alt+L";
+  });
+  render(<Workspace />);
+  fireEvent.click(await screen.findByRole("button", { name: /打开输入框.*Alt\+L/ }));
+  expect(api).toHaveBeenCalledWith("OpenInput");
+  expect(api).not.toHaveBeenCalledWith("Settings");
+  fireEvent.click(screen.getByRole("button", { name: "退出 Lexo" }));
+  expect(api).toHaveBeenCalledWith("QuitApp");
 });

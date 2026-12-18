@@ -5,7 +5,7 @@ import { cancellable, shell } from "../api/lexo";
 import { GuidePermissionNotice, Preferences } from "./Preferences";
 import { Familiarity, Play, Study, type Term } from "./Study";
 
-interface Query { pinned?: boolean; id: string; session: string; text: string; lookup: boolean }
+interface Query { analyze?: boolean; pinned?: boolean; id: string; session: string; text: string; lookup: boolean }
 interface Entry { event: string; english: string; kind: string; source: string; result: string; created: number }
 interface LibraryData { records: Entry[]; terms: Term[] }
 
@@ -39,7 +39,7 @@ function InsightGrip() {
     cancelAnimationFrame(state.frame);
     if (e.type === "pointerup") {
       drag.current = null;
-      void NativeWindow.SetPosition(x, y);
+      void shell("SaveInsightPosition", x, y);
     } else {
       state.frame = requestAnimationFrame(() => void NativeWindow.SetPosition(x, y));
     }
@@ -95,6 +95,7 @@ export function Insight() {
     lookup.current = controller;
     latest.current = q.id;
     setQuery(q); setAnswer(""); setFailed(false);
+    if (q.analyze) return;
     try {
       const result = await cancellable<string>(controller.signal, "Lookup", q);
       if (latest.current === q.id) {
@@ -126,7 +127,7 @@ export function Insight() {
     <header className="insight-title" ref={header}>
       <InsightGrip />
       <button className="insight-pin" aria-label="固定窗口" aria-pressed={!!query?.pinned}
-        title={query?.pinned ? "取消固定" : "固定窗口"} onClick={() => void pin()}>
+        title={query?.pinned ? "取消固定" : "固定在最上层"} onClick={() => void pin()}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8M9 3v6l-4 4v2h14v-2l-4-4V3M12 15v6"/></svg>
       </button>
       <button aria-label="关闭" title="关闭" onClick={() => void shell("HideInsight")}>
@@ -134,8 +135,10 @@ export function Insight() {
       </button>
     </header>
     <div className="insight-scroll"><div className="insight-content" ref={content}>
-    {query && !answer && <h2>{query.text}</h2>}
-    {failed && query ? <button onClick={() => void load(query)}>查询失败，重试</button> : query && answer ?
+    {query && !query.analyze && !answer && <h2>{query.text}</h2>}
+    {query?.analyze ?
+      <Study key={query.id} event={query.session} english={query.text} terms={terms} refresh={refresh} auto />
+      : failed && query ? <button onClick={() => void load(query)}>查询失败，重试</button> : query && answer ?
       <Study key={query.id} event={query.lookup ? query.id : query.session} preview={!query.lookup}
         english={isChinese(query.text) ? answer : query.text}
         translation={isChinese(query.text) ? query.text : answer}
@@ -162,6 +165,15 @@ export function Workspace() {
   const [id, setId] = useState("");
   const [message, setMessage] = useState("");
   useEffect(() => Events.On("hotkey:error", () => setMessage("快捷键注册失败，请在设置中更改。")), []);
+  const [shortcut, setShortcut] = useState("");
+  useEffect(() => {
+    if (tab !== "history") return;
+    let active = true;
+    void shell<string>("Shortcut").then(key => {
+      if (active && key) setShortcut(key.replace("CmdOrCtrl", navigator.platform.includes("Mac") ? "⌘" : "Ctrl"));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [tab]);
   const matches = (text: string) => text.toLowerCase().includes(filter.toLowerCase().trim());
   const history = records.filter(r => matches(r.source + " " + r.result));
   const list = terms.filter(t => t.kind === tab && matches(t.term));
@@ -191,11 +203,13 @@ export function Workspace() {
     <nav>
       {(Object.keys(tabs) as Tab[]).map(t => <button key={t} aria-pressed={tab === t}
         onClick={() => select(t)}><svg aria-hidden="true" viewBox="0 0 24 24"><path d={icons[t]}/></svg>{tabs[t]}</button>)}
+      <button className="quit-app" onClick={() => void shell("QuitApp")}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v9M7 6a9 9 0 1 0 10 0"/></svg>退出 Lexo</button>
     </nav>
     {openedSettings && <Preferences hidden={tab !== "settings"} />}
     {tab !== "settings" && <>
       <aside>
-        <input type="search" aria-label="搜索" placeholder="搜索" value={filter} onChange={e => setFilter(e.target.value)} />
+        <div className="list-title">{tabs[tab]}<span>{tab === "history" ? history.length : list.length}</span></div>
+        <input type="search" aria-label="搜索" placeholder={`搜索${tabs[tab]}…`} value={filter} onChange={e => setFilter(e.target.value)} />
         {tab === "history" ? history.map(r => <button key={r.event} aria-pressed={entry === r}
           onClick={() => setId(r.event)}>{r.english}<small>{r.english === r.source ? r.result : r.source}</small></button>)
           : list.map(t => <button key={t.term} aria-pressed={item === t} onClick={() => setId(t.term)}>
@@ -225,7 +239,14 @@ export function Workspace() {
           <h3>我的语境</h3>
           {contexts.map(r =>
             <button className="context-row" key={r.event} onClick={() => select("history",r.event)}>{r.english}</button>)}
-        </> : !error && <p role="status">{emptyHint()}</p>}
+        </> : !error && (tab === "history" && !filter.trim() ?
+          <section className="welcome">
+            <h2>快捷输入</h2>
+            <p role="status">{hasResults ? "选择左侧记录回顾，或在任何应用中打开输入框。" : emptyHint()}</p>
+            <button className="launch" onClick={() => void shell("OpenInput")}>打开输入框 {shortcut && <kbd>{shortcut}</kbd>}</button>
+            <dl>{[["生成英文","Enter"],["生成并解析","双击 Enter"],["查词与翻译",navigator.platform.includes("Mac") ? "⌘ + Enter" : "Ctrl + Enter"],["换行","Shift + Enter"],["返回原窗口","Esc"]].map(([action,key]) =>
+              <div key={action}><dt>{action}</dt><dd><kbd>{key}</kbd></dd></div>)}</dl>
+          </section> : <p role="status">{emptyHint()}</p>)}
       </main>
     </>}
   </div>;

@@ -14,21 +14,26 @@ export interface InputProps {
   generate(text: string, progress: (v: string) => void, signal: AbortSignal): Promise<string>;
   inspect(text: string, candidate?: boolean): void;
   onDraft?(text: string): void;
+  sentences?(text: string): Promise<string[]>;
   suggest?(text: string): Promise<Word[]>;
-  close(draft: string, output?: string): void | Promise<void>;
+  desktop?: boolean;
+  close(draft: string, output?: string, analyze?: boolean): void | Promise<void>;
 }
 
 export function InputWindow({
   recent,
+  desktop = false,
   generate,
   inspect,
   suggest,
+  sentences,
   close,
   onDraft,
 }: InputProps) {
   const editor = useRef<HTMLTextAreaElement>(null);
   const selected = useRef<HTMLLIElement>(null);
   const composing = useRef(false);
+  const secondEnter = useRef<(() => void) | null>(null);
   const request = useRef<AbortController | null>(null);
   useEffect(
     () => () => {
@@ -44,7 +49,10 @@ export function InputWindow({
   const [error, setError] = useState("");
   // Keep the rows under the editor stable while the IME owns the caret.
   const [ime, setIme] = useState<string[] | null>(null);
-  const matches = ime ?? filterRecent(recent, draft);
+  const [lines, setLines] = useState<string[]>([]);
+  const seen = new Set(lines.map(line => line.toLowerCase()));
+  const matches = ime ?? [...lines, ...filterRecent(recent, draft).filter(row => !seen.has(row.toLowerCase()))];
+  const label = lines.length ? "英文例句与最近输入" : "最近输入";
   const text = matches[browse] ?? draft;
   const items = busy ? [] : matches;
   const active = browse;
@@ -56,6 +64,17 @@ export function InputWindow({
     node.style.height = `${node.scrollHeight}px`;
     selected.current?.scrollIntoView?.({ block: "nearest" });
   }, [text, active, partial, ime]);
+
+  useEffect(() => {
+    if (!sentences || ime || busy || browse >= 0 || !/[a-z]{2}/i.test(draft)) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      void sentences(draft).then(rows => {
+        if (active && !composing.current) setLines(rows ?? []);
+      }).catch(() => {});
+    }, 100);
+    return () => { active = false; clearTimeout(timer); };
+  }, [sentences, draft, ime, busy, browse]);
 
   const [words, setWords] = useState<Word[]>([]);
   useEffect(() => {
@@ -84,7 +103,7 @@ export function InputWindow({
 
   function reset(value: string) {
     request.current?.abort();
-    if (!composing.current) setWords([]);
+    if (!composing.current) { setWords([]); setLines([]); }
     setDraft(value);
     setBrowse(-1);
     setPartial("");
@@ -98,6 +117,20 @@ export function InputWindow({
     request.current = controller;
     const { signal } = controller;
     setError("");
+    // Start translating now, but keep Enter in this WebView until the
+    // second press or the deadline, even with an instant local result.
+    const action = desktop ? new Promise<boolean>(resolve => {
+      function finish(analyze: boolean) {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", cancel);
+        secondEnter.current = null;
+        resolve(analyze);
+      }
+      const cancel = () => finish(false);
+      const timer = setTimeout(cancel, 400);
+      secondEnter.current = () => finish(true);
+      signal.addEventListener("abort", cancel, {once:true});
+    }) : Promise.resolve(false);
     setBusy("generating");
     setPartial("");
     try {
@@ -106,8 +139,11 @@ export function InputWindow({
       }, signal);
       if (signal.aborted) return;
       if (!result?.trim()) throw Error();
+      const analyze = await action;
+      if (signal.aborted) return;
       setBusy("saving");
-      await close(text, result);
+      if (analyze) await close(text, result, true);
+      else await close(text, result);
     } catch (e) {
       if (!signal.aborted)
         setError(
@@ -116,9 +152,10 @@ export function InputWindow({
             : "生成失败，请重试",
         );
     } finally {
+      if (secondEnter.current && request.current === controller) controller.abort();
       if (request.current === controller) {
         request.current = null;
-        if (!signal.aborted) setBusy(null);
+        setBusy(null);
       }
     }
   }
@@ -146,7 +183,9 @@ export function InputWindow({
       if (!closing) reset("");
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (!e.repeat) void submit();
+      if (e.repeat) return;
+      if (secondEnter.current) secondEnter.current();
+      else void submit();
     } else if (items.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
       const down = e.key === "ArrowDown";
       const { selectionStart, selectionEnd } = e.currentTarget;
@@ -169,7 +208,7 @@ export function InputWindow({
     <section className="lexo-input">
       <textarea
         ref={editor}
-        autoFocus
+        autoFocus={!desktop}
         rows={1}
         placeholder="输入中文或英文…"
         spellCheck={false}
@@ -210,11 +249,12 @@ export function InputWindow({
       {error && <div role="alert">{error}</div>}
       {items.length > 0 && (
         <div>
-          <div className="choice-label">{"最近输入"}</div>
-          <ul id="input-options" role="listbox" aria-label={"最近输入"}>
+          <div className="choice-label">{label}</div>
+          <ul id="input-options" role="listbox" aria-label={label}>
             {items.map((item, i) => (
               <li
                 key={i}
+                className={i < lines.length ? "sentence-match" : undefined}
                 id={`option-${i}`}
                 role="option"
                 aria-selected={active === i}

@@ -30,14 +30,16 @@ it("flushes the final draft before hiding and cleans up window events", async ()
   expect(events.size).toBe(0);
 });
 
-it("pins one translation on Enter without sending keystrokes",async()=>{
+it("ignores held Enter repeats without triggering analysis",async()=>{
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   call.mockImplementation(async(name:string)=>name.endsWith("Generate")?"Output":[]);
   render(<DesktopInput/>);
   const editor=screen.getByRole("textbox");
   fireEvent.change(editor,{target:{value:"原文"}});
   fireEvent.keyDown(editor,{key:"Enter"});
+  fireEvent.keyDown(editor,{key:"Enter", repeat:true});
   await waitFor(()=>expect(call).toHaveBeenCalledWith("main.ShellService.ShowTranslation",expect.any(String),"原文","Output"));
+  expect(call.mock.calls.some(([name]) => name.endsWith(".Inspect"))).toBe(false);
   expect(call).not.toHaveBeenCalledWith("main.ShellService.Insert",expect.anything());
   expect(screen.getByRole("textbox")).toHaveValue("");
 });
@@ -90,7 +92,7 @@ it("keeps Input and Insight independent for explicit lookup", async () => {
 });
 
 it("does not forward a saved key to a different endpoint", async () => {
-  call.mockResolvedValueOnce({records: [], terms: []}).mockResolvedValueOnce([]).mockResolvedValueOnce({ baseURL: "http://localhost", key: "example", model: "a", translation: "", analysis: "" });
+  call.mockResolvedValueOnce({records: [], terms: []}).mockResolvedValueOnce("Alt+L").mockResolvedValueOnce([]).mockResolvedValueOnce({ baseURL: "http://localhost", key: "example", model: "a", translation: "", analysis: "" });
   render(<Workspace />);
   fireEvent.click(screen.getByText("设置"));
   fireEvent.change(await screen.findByLabelText(/API 地址/), { target: { value: "http://localhost:1234" } });
@@ -194,4 +196,35 @@ it("keeps Chinese input focused and defers native resizing until selection, incl
     await act(async () => events.get("input:close")!());
     expect(call).toHaveBeenCalledWith("main.ShellService.SaveDraft", expect.any(String), text);
   }
+});
+
+it("analyzes an explicit guide sentence without translating it a second time", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  call.mockImplementation(async (method: string) => {
+    if (method.endsWith(".Library")) return { records: [], terms: [] };
+    if (method.endsWith(".CurrentQuery")) return { id:"guide", session:"history", text:"Please confirm.", analyze:true };
+    if (method.endsWith(".Analyze")) return { kind:"sentence", meaning:"请确认。", parts:[{en:"Please confirm.",zh:"请确认。"}] };
+  });
+  render(<Insight />);
+  await screen.findByText("意群拆解");
+  expect(call).toHaveBeenCalledWith("main.ShellService.Analyze", expect.objectContaining({event:"history",english:"Please confirm."}));
+  expect(call.mock.calls.some(([name]) => name.endsWith(".Lookup"))).toBe(false);
+});
+
+it("accepts a second Enter during a slow translation and analyzes the result only once", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  let finish!: (value:string) => void;
+  call.mockImplementation((method:string) => method.endsWith(".Generate")
+    ? new Promise<string>(resolve => { finish = resolve; }) : Promise.resolve([]));
+  render(<DesktopInput />);
+  const editor = screen.getByRole("textbox");
+  fireEvent.change(editor, {target: {value:"请确认"}});
+  fireEvent.keyDown(editor, {key:"Enter"});
+  fireEvent.keyDown(editor, {key:"Enter"});
+  expect(call.mock.calls.some(([name]) => name.endsWith(".Inspect"))).toBe(false);
+  await act(async () => finish("Please confirm."));
+  const names = call.mock.calls.map(([name]) => name.split(".").pop());
+  expect(names.filter(name => ["Generate","ShowTranslation","HideInput","Inspect"].includes(name)))
+    .toEqual(["Generate","ShowTranslation","HideInput","Inspect"]);
+  expect(call).toHaveBeenCalledWith("main.ShellService.Inspect", expect.objectContaining({text:"Please confirm.",analyze:true}));
 });

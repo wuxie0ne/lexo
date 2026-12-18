@@ -24,17 +24,22 @@ export function DesktopInput() {
     return pending.current;
   }
 
-  async function close(source = "", output?: string) {
+  async function close(source = "", output?: string, analyze = false) {
     if (closing.current) return;
     closing.current = true;
     window.clearTimeout(timer.current);
     try {
       await save();
       if (output) await shell("ShowTranslation", session, source, output);
+      root.current?.querySelector("textarea")?.blur();
       await shell("HideInput");
       draft.current = "";
       setSession(crypto.randomUUID());
       setError("");
+      if (analyze && output) {
+        await shell("Inspect", {id: crypto.randomUUID(), text: output, analyze: true, session})
+          .catch(() => setError("无法打开解析"));
+      }
     } catch {
       setError("未能保存，请重试");
     } finally {
@@ -71,15 +76,27 @@ export function DesktopInput() {
         .then(rows => { if (version === current) setRecent(rows); })
         .catch(() => { if (version === current) setError("无法读取最近输入"); });
     };
+    // Start the editing session once the popup has a visible WebView.
+    // Focusing a hidden textarea can leave TSF with an empty caret rect.
+    let frame = 0;
     const focus = () => {
-      if (!composing) el.querySelector("textarea")?.focus({ preventScroll: true });
+      if (composing || closing.current) return;
+      const editor = el.querySelector("textarea");
+      if (!editor) return;
+      if (navigator.platform.startsWith("Win")) {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => {
+          if (!composing && !closing.current && document.hasFocus())
+            editor.focus({preventScroll:true});
+        });
+      } else editor.focus({preventScroll:true});
     };
     const offFocus = Events.On("input:focus", focus);
     const offClose = Events.On("input:close", () => void close());
     loadRecent();
     resizeWindow();
-    focus();
     return () => {
+      if (frame) cancelAnimationFrame(frame);
       version++;
       offFocus();
       offClose();
@@ -93,6 +110,7 @@ export function DesktopInput() {
   return (
     <div ref={root} className="lexo-native">
       <InputWindow
+        desktop
         key={session}
         recent={recent}
         onDraft={(text) => {
@@ -119,6 +137,7 @@ export function DesktopInput() {
             session,
           }).catch(() => setError("无法打开解析"))
         }
+        sentences={(q) => shell<string[]>("SentenceSuggestions", q)}
         suggest={(q) => shell<Word[]>("Suggestions", q)}
         close={close}
       />

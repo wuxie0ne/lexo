@@ -324,3 +324,9 @@ func readCaret(allowed func(string) bool) (string, string, string) {
 	ax.timeout(f.id, 0.25)
 	return assist.AXContext(f)
 }
+
+func finishDesktop() {}
+
+func guideOwner() uintptr {
+	return uintptr(objc.Send[int32](front(), objc.RegisterName("processIdentifier")))
+}

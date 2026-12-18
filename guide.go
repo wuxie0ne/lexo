@@ -16,10 +16,10 @@ import (
 )
 
 type Guide struct {
-	English, Source string
-	Hints           store.Hints
-	TestID          int
-	LiveID          int
+	Pinned bool
+	Hints  store.Hints
+	TestID int
+	LiveID int
 }
 type guideState struct {
 	sync.Mutex
@@ -28,6 +28,9 @@ type guideState struct {
 	epoch       int
 	revision    int
 	placedOn    string
+	boost       string
+	boostUntil  time.Time
+	owner       uintptr
 	sample      *Guide
 	testUntil   time.Time
 	sampleUntil time.Time
@@ -137,7 +140,9 @@ func (s *ShellService) configure(list model.FollowRule) {
 	s.state.allow = list
 	s.state.revision++
 	s.state.epoch++
-	s.state.view.Hints = store.Hints{}
+	s.state.view = Guide{}
+	s.state.owner = 0
+	s.state.boost = ""
 	s.state.view.LiveID = 0
 	s.state.livePainted = false
 	s.state.matched = ""
@@ -145,12 +150,41 @@ func (s *ShellService) configure(list model.FollowRule) {
 	s.ensureGuidePermission()
 	s.renderGuide()
 }
+
+// The guide does not take focus. For translated text, track the window
+// that actually regained focus after Input closed.
+func (s *ShellService) rememberGuideOwner() {
+	owner := guideOwner()
+	s.state.Lock()
+	defer s.state.Unlock()
+	if s.state.boost != "" && s.state.owner == 0 {
+		s.state.owner = owner
+	}
+}
+
+func (s *ShellService) PinGuide(pinned bool) {
+	s.state.Lock()
+	if s.state.sample != nil {
+		s.state.Unlock()
+		return
+	}
+	s.state.view.Pinned = pinned
+	s.state.epoch++
+	if !pinned {
+		// Reevaluate the current editor, including a now empty caret.
+		s.state.revision++
+	}
+	s.state.Unlock()
+	s.renderGuide()
+}
+
 func (s *ShellService) DismissGuide() {
 	s.state.Lock()
 	if s.state.sample != nil {
 		s.state.sample = nil
 	} else {
 		s.state.view = Guide{}
+		s.state.boost = ""
 	}
 	s.state.epoch++
 	s.state.Unlock()
@@ -162,7 +196,10 @@ func (s *ShellService) ShowTranslation(id, source, text string) error {
 	}
 	s.state.Lock()
 	s.state.sample = nil
-	s.state.view = Guide{English: text, Source: source}
+	s.state.boost = text
+	s.state.boostUntil = time.Now().Add(time.Minute)
+	s.state.owner = 0
+	s.state.view = Guide{Pinned: s.state.view.Pinned, Hints: store.Hints{Lines: []string{text}}}
 	s.state.revision++
 	s.state.epoch++
 	s.state.Unlock()
@@ -170,26 +207,13 @@ func (s *ShellService) ShowTranslation(id, source, text string) error {
 	return nil
 }
 
-// Keep the lower edge anchored, including after the user drags the guide.
-func (s *ShellService) ResizeGuide(height int) {
-	application.InvokeSync(func() {
-		if !s.guide.IsVisible() || height <= 0 {
-			return
-		}
-		rect := s.guide.Bounds()
-		next := min(230, max(56, height))
-		if rect.Height != next {
-			rect.Y += rect.Height - next
-			rect.Height = next
-			s.guide.SetBounds(rect)
-		}
-	})
-}
+// Fixed viewport: header, three candidate rows and padding in logical pixels.
+const guideHeight = 144
 
 func (s *ShellService) renderGuide() {
 	application.InvokeSync(func() {
 		v := s.CurrentGuide()
-		if v.English == "" && len(v.Hints.Lines)+len(v.Hints.Words) == 0 {
+		if len(v.Hints.Lines)+len(v.Hints.Words) == 0 {
 			hideGuide(s.guide)
 			s.guide.DispatchWailsEvent(&application.CustomEvent{Name: "guide:changed"})
 			return
@@ -207,8 +231,8 @@ func (s *ShellService) renderGuide() {
 			}
 			if screen != nil && (s.state.placedOn != screen.ID || v.TestID != 0) {
 				a := screen.WorkArea
-				w, h := min(470, a.Width), s.guide.Bounds().Height
-				s.guide.SetBounds(application.Rect{X: a.X + min(12, a.Width-w), Y: a.Y + a.Height - 24 - h, Width: w, Height: h})
+				w, h := min(470, a.Width), min(guideHeight, a.Height)
+				s.guide.SetBounds(application.Rect{X: a.X + min(12, a.Width-w), Y: a.Y + max(0, a.Height-24-h), Width: w, Height: h})
 				s.state.placedOn = screen.ID
 			}
 		}
@@ -244,15 +268,33 @@ func (s *ShellService) follow(done <-chan struct{}) {
 		// cannot cause a continuous queue of accessibility requests.
 		s.state.Lock()
 		testing := time.Now().Before(s.state.testUntil)
+		pinned := s.state.view.Pinned
 		if s.state.sample != nil && time.Now().After(s.state.sampleUntil) {
 			s.state.sample = nil
 			s.state.Unlock()
 			s.renderGuide()
 			continue
 		}
+		lostOwner := false
+		if s.state.boost != "" && !pinned && s.state.owner != 0 {
+			current := guideOwner()
+			lostOwner = current != 0 && current != s.state.owner
+		}
+		if s.state.boost != "" && (lostOwner || !time.Now().Before(s.state.boostUntil)) {
+			s.state.boost = ""
+			s.state.owner = 0
+			if !pinned {
+				s.state.view.Hints = store.Hints{}
+			}
+			s.state.revision++
+			s.state.epoch++
+			s.state.Unlock()
+			s.renderGuide()
+			continue
+		}
 		revision := s.state.revision
 		previous := s.state.view.Hints.Lines
-		list, epoch, exclude := s.state.allow, s.state.epoch, s.state.view.English
+		list, epoch, boost := s.state.allow, s.state.epoch, s.state.boost
 		s.state.Unlock()
 		if list == nil {
 			interval = 300 * time.Millisecond
@@ -261,7 +303,8 @@ func (s *ShellService) follow(done <-chan struct{}) {
 			oldR = ""
 			continue
 		}
-		if revision != oldRevision {
+		changed := revision != oldRevision
+		if changed {
 			// A test or configuration change must re-evaluate even unchanged text.
 			// DismissGuide intentionally suppresses the old suggestion until input changes.
 			oldL, oldR = "", ""
@@ -280,16 +323,16 @@ func (s *ShellService) follow(done <-chan struct{}) {
 			}
 			s.state.Unlock()
 		}
-		if strings.TrimSpace(left) == "" && exclude == "" {
+		if strings.TrimSpace(left) == "" && boost == "" {
 			right = ""
 		}
 		interval = active
-		if oldL == left && oldR == right {
+		if !changed && oldL == left && oldR == right {
 			unchanged++
 			if unchanged >= 24 && !testing {
 				interval = 200 * time.Millisecond
 			}
-			if last.IsZero() || time.Since(last) < 8*time.Second || exclude != "" {
+			if pinned || last.IsZero() || time.Since(last) < 8*time.Second || boost != "" {
 				continue
 			}
 			last = time.Time{}
@@ -300,7 +343,13 @@ func (s *ShellService) follow(done <-chan struct{}) {
 			oldL, oldR = left, right
 			last = time.Now()
 		}
-		h, err := s.db.Hints(left, right, exclude, previous...)
+		if pinned && strings.TrimSpace(left+right) == "" {
+			continue
+		}
+		h, err := s.db.Hints(left, right, boost, previous...)
+		if pinned && err == nil && len(h.Words)+len(h.Lines) == 0 {
+			continue
+		}
 		if err != nil {
 			s.state.Lock()
 			if testing {

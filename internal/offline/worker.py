@@ -62,10 +62,31 @@ def repeated_translation(text, output):
             return first[:i + 1].replace("▁", " ")
 
 
+# Marian can start a subtitle-style lyric even for ordinary prose. Mask
+# these tokens before decoding, so later words do not depend on a stray note.
+NOTES = frozenset("♪♫♬♩")
+
+
+@lru_cache(maxsize=2)
+def note_ids(pair):
+    vocab = translator(pair)[1]
+    return [idx for piece, idx in vocab.items() if NOTES.intersection(piece)]
+
+
+@lru_cache(maxsize=2)
+def nonword_starts(pair):
+    vocab = translator(pair)[1]
+    return [idx for piece, idx in vocab.items()
+            if not piece.lstrip("▁")[:1].isalnum()]
+
+
 def translate(pair, text):
     import numpy as np
 
     config, vocab, words, tokenizer, encoder, decoder = translator(pair)
+    blocked = note_ids(pair) if NOTES.isdisjoint(text) else []
+    # Plain Han phrases should begin with a word, not a subtitle marker.
+    plain = pair == "zh-en" and all("一" <= ch <= "鿿" for ch in text.strip())
     pieces = tokenizer.encode(text, out_type=str)
     if len(pieces) > 480:
         raise ValueError("too long")
@@ -84,6 +105,9 @@ def translate(pair, text):
                               "encoder_attention_mask": mask, "encoder_hidden_states": hidden})[0]
         scores = logits[0, -1]
         scores[config["pad_token_id"]] = -np.inf
+        scores[blocked] = -np.inf
+        if step == 0 and plain:
+            scores[nonword_starts(pair)] = -np.inf
         token = int(scores.argmax())
         if token == eos:
             return output.replace("▁", " ").strip()

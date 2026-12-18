@@ -36,6 +36,11 @@ type trayAction struct {
 }
 
 func main() {
+	runDesktop()
+	finishDesktop()
+}
+
+func runDesktop() {
 	guard := instance.Acquire()
 	if guard == nil {
 		return
@@ -63,7 +68,12 @@ func main() {
 	defer shutdown()
 	app.RegisterService(application.NewService(shell))
 	shell.workspace = app.Window.NewWithOptions(application.WebviewWindowOptions{Name: "workspace", BackgroundType: application.BackgroundTypeTranslucent, Windows: application.WindowsWindow{BackdropType: application.Acrylic}, Mac: application.MacWindow{Backdrop: application.MacBackdropTranslucent}, Title: "Lexo", URL: "/?window=workspace", Width: 980, Height: 680, MinWidth: 640, MinHeight: 480})
-	shell.guide = floating(app, "guide", 470, 132)
+	shell.insightPos, err = db.InsightPosition()
+	if err != nil {
+		log.Print("Loading insight position: ", err)
+	}
+	shell.guide = floating(app, "guide", 470, guideHeight)
+	guideReady := guideRuntimeReady(shell.guide)
 	done := make(chan struct{})
 	defer close(done)
 	shell.input = floating(app, "input", 680, 58)
@@ -106,7 +116,13 @@ func main() {
 		shell.state.allow, _ = cfg.FollowRule()
 		shell.state.Unlock()
 		shell.ensureGuidePermission()
-		go shell.follow(done)
+		go func() {
+			select {
+			case <-guideReady:
+				shell.follow(done)
+			case <-done:
+			}
+		}()
 		if shell.bind(cfg.Hotkey) != nil {
 			shell.workspace.DispatchWailsEvent(&application.CustomEvent{Name: "hotkey:error"})
 		}
@@ -138,6 +154,15 @@ func (s *ShellService) showWorkspace() {
 	})
 }
 
+// ApplicationStarted can precede WebView2's initial window positioning.
+// Wait for the guide runtime before placing the first suggestion.
+func guideRuntimeReady(w *application.WebviewWindow) <-chan struct{} {
+	ready := make(chan struct{})
+	signal := sync.OnceFunc(func() { close(ready) })
+	w.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) { signal() })
+	return ready
+}
+
 func floating(app *application.App, name string, width, height int) *application.WebviewWindow {
 	opts := application.WebviewWindowOptions{
 		Name: name, Title: "Lexo · " + name, URL: "/?window=" + name,
@@ -159,6 +184,18 @@ func floating(app *application.App, name string, width, height int) *application
 		opts.Mac.PanelPreferences.NonActivating = true
 	}
 	return app.Window.NewWithOptions(opts)
+}
+
+func (s *ShellService) SentenceSuggestions(text string) ([]string, error) {
+	return s.db.SentenceSuggestions(text)
+}
+
+func (s *ShellService) OpenInput() { s.toggle() }
+func (s *ShellService) QuitApp()   { s.app.Quit() }
+func (s *ShellService) Shortcut() string {
+	var key string
+	application.InvokeSync(func() { key = s.hotkey })
+	return key
 }
 
 func (s *ShellService) Voices() []string { return speech.Voices(s.app.Context()) }
@@ -202,6 +239,7 @@ type ShellService struct {
 	original                         target
 	screen                           *application.Screen
 	inputHeight                      int
+	insightPos                       *store.InsightPosition
 }
 
 func (s *ShellService) requestClose() {
@@ -260,6 +298,7 @@ func (s *ShellService) HideInput() {
 		}
 		s.dismissInsight()
 		s.input.Hide()
+		s.rememberGuideOwner()
 		// A click on the result (e.g. Copy) transfers focus within Lexo.
 		// Keep the editor until the unpinned result is dismissed.
 		if s.insight.IsFocused() && !s.CurrentQuery().Pinned {
@@ -287,6 +326,7 @@ func (s *ShellService) toggle() {
 		s.placeInput()
 		s.input.Show()
 		s.input.Focus()
+		s.dismissInsight()
 		s.input.DispatchWailsEvent(&application.CustomEvent{Name: "input:focus"})
 	})
 }
@@ -344,6 +384,7 @@ func (s *ShellService) PinInsight(id string, pinned bool) bool {
 }
 
 type Query struct {
+	Analyze bool   `json:"analyze"`
 	Pinned  bool   `json:"pinned"`
 	Session string `json:"session"`
 	ID      string `json:"id"`
@@ -355,16 +396,62 @@ func insightRect(area application.Rect, height int) application.Rect {
 	w, h := min(408, area.Width-24), min(max(104, height), min(576, area.Height-32))
 	return application.Rect{X: area.X + area.Width - w - 16, Y: area.Y + area.Height - h - 16, Width: w, Height: h}
 }
+
+// Only a completed drag changes the saved anchor. Content resizes and
+// monitor changes must never overwrite the user's preferred position.
+func (s *ShellService) SaveInsightPosition(x, y int) error {
+	var pos *store.InsightPosition
+	application.InvokeSync(func() {
+		if !s.insight.IsVisible() {
+			return
+		}
+		s.insight.SetPosition(x, y)
+		screen, err := s.insight.GetScreen()
+		if err != nil || screen == nil {
+			return
+		}
+		b := s.insight.Bounds()
+		pos = &store.InsightPosition{Screen: screen.ID, X: b.X - screen.WorkArea.X, Y: b.Y - screen.WorkArea.Y}
+		s.insightPos = pos
+		s.insight.SetBounds(positionedInsight(screen.WorkArea, b.Height, pos))
+	})
+	if pos == nil {
+		return errors.New("无法获取窗口所在屏幕")
+	}
+	return s.db.SaveInsightPosition(*pos)
+}
+
+func positionedInsight(area application.Rect, height int, pos *store.InsightPosition) application.Rect {
+	r := insightRect(area, height)
+	if pos != nil {
+		r.X = area.X + max(0, min(pos.X, area.Width-r.Width))
+		r.Y = area.Y + max(0, min(pos.Y, area.Height-r.Height))
+	}
+	return r
+}
+
 func (s *ShellService) Inspect(q Query) {
+	if q.Analyze && q.Session == "" {
+		q.Session = s.db.SentenceEvent(q.Text)
+	}
 	application.InvokeSync(func() {
 		s.mu.Lock()
 		q.Pinned = s.current.Pinned
 		s.current = q
 		s.mu.Unlock()
 		followDesktop(s.insight, s.input)
-		if screen, err := s.input.GetScreen(); err == nil && screen != nil {
-			rect := insightRect(screen.WorkArea, 130)
-			if s.guide.IsVisible() {
+		screen, _ := s.input.GetScreen()
+		if s.insightPos != nil {
+			for _, candidate := range s.app.Screen.GetAll() {
+				if candidate.ID == s.insightPos.Screen {
+					screen = candidate
+					break
+				}
+			}
+		}
+		if screen != nil {
+			rect := positionedInsight(screen.WorkArea, 130, s.insightPos)
+			if s.insightPos == nil && s.guide.IsVisible() {
 				rect.Y = screen.WorkArea.Y + 20
 			}
 			s.insight.SetBounds(rect)
@@ -388,10 +475,10 @@ func (s *ShellService) ResizeInsight(id string, height int) {
 		}
 		area := screen.WorkArea
 		old := s.insight.Bounds()
-		next := insightRect(area, height)
+		next := positionedInsight(area, height, s.insightPos)
 		// Preserve a dragged title bar when a late analysis changes the height.
 		dx, dy := old.X-next.X, old.Y+old.Height-next.Y-next.Height
-		if dx < -2 || dx > 2 || dy < -2 || dy > 2 {
+		if s.insightPos == nil && (dx < -2 || dx > 2 || dy < -2 || dy > 2) {
 			next.X = max(area.X, min(old.X, area.X+area.Width-next.Width))
 			next.Y = max(area.Y, min(old.Y, area.Y+area.Height-next.Height))
 		}

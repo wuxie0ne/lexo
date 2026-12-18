@@ -150,3 +150,74 @@ func TestPersonalPrefixOutsideDictionaryTopThree(t *testing.T) {
 		}
 	}
 }
+
+func TestTranslationSentences(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("PRAGMA user_version=0; INSERT INTO records(event,kind,source,result) VALUES('old','translation','你好','Hello.')"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const line = "Please confirm the meeting time."
+	for _, id := range []string{"a", "b"} {
+		if err = s.Record(id, "translation", "请确认会议时间", line, line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for prefix, want := range map[string]string{"he": "Hello.", "PLEASE con": line, "meeting ti": line} {
+		lines, err := s.SentenceSuggestions(prefix)
+		if err != nil || len(lines) != 1 || lines[0] != want {
+			t.Fatal(prefix, lines, err)
+		}
+		h, err := s.Hints(prefix, "", "")
+		if err != nil || len(h.Lines) != 1 || h.Lines[0] != want {
+			t.Fatal(prefix, h.Lines, err)
+		}
+		h, err = s.Hints(prefix, "", want)
+		if err != nil || len(h.Lines) != 1 || h.Lines[0] != want {
+			t.Fatal("boosted translation missing or duplicated", h.Lines, err)
+		}
+	}
+	for _, id := range []string{"a", "b"} {
+		if err = s.Delete(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if lines, err := s.SentenceSuggestions("please"); err != nil || len(lines) != 0 {
+		t.Fatal(lines, err)
+	}
+}
+
+func TestGuideBoostAndMusicMarkers(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for i, text := range []string{"Please confirm the date.", "Please confirm the time.", "Please confirm the date."} {
+		if err := s.Record(fmt.Sprint(i), "translation", "确认", text, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h, err := s.Hints("please con", "", "Please confirm the time.")
+	if err != nil || len(h.Lines) != 2 || h.Lines[0] != "Please confirm the time." {
+		t.Fatal(h.Lines, err)
+	}
+	h, err = s.Hints("please con", "", "")
+	if err != nil || len(h.Lines) != 2 || h.Lines[0] != "Please confirm the date." {
+		t.Fatal(h.Lines, err)
+	}
+	if displayResult("translation", "今夜的晚风", "♪ Tonight's night wind ♪") != "Tonight's night wind" || displayResult("translation", "♪ 晚风 ♪", "♪ Wind ♪") != "♪ Wind ♪" {
+		t.Fatal("wrong handling of music symbols")
+	}
+}

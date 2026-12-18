@@ -28,7 +28,8 @@ func Open(configDir string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec(librarySchema + `
-		CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY, value TEXT NOT NULL);
+		CREATE TABLE IF NOT EXISTS insight_position (id INTEGER PRIMARY KEY, screen TEXT NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY, value TEXT NOT NULL);
 		CREATE TABLE IF NOT EXISTS recent (
 			id INTEGER PRIMARY KEY, session TEXT NOT NULL, slot TEXT NOT NULL, text TEXT NOT NULL,
 			UNIQUE(session, slot)
