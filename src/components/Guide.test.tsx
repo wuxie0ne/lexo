@@ -109,3 +109,14 @@ it("pauses idle dismissal on hover and links only words clicked in a sentence", 
   fireEvent.mouseLeave(main);
   expect(shell).toHaveBeenCalledWith("HoverGuide", false);
 });
+
+it("shows the dictionary capitalization while matching lowercase input", async () => {
+  vi.mocked(shell).mockResolvedValueOnce({Hints:{Left:"chin",Right:"",Lines:[],
+    Words:["China","Chinese"].map(Spelling => ({Spelling,Text:Spelling.toLowerCase(),
+      Base:Spelling.toLowerCase(),Meaning:"中国",IPA:"",Phones:""}))}});
+  render(<Guide />);
+  const list = await screen.findByLabelText("联想候选");
+  expect(Array.from(list.querySelectorAll(".spelling"), el => el.textContent)).toEqual(["China","Chinese"]);
+  fireEvent.click(list.querySelector(".hint button")!);
+  expect(shell).toHaveBeenCalledWith("Inspect",expect.objectContaining({text:"China"}));
+});

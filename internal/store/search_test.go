@@ -281,3 +281,22 @@ func TestSentenceLookupParent(t *testing.T) {
 		t.Fatal(lib, err)
 	}
 }
+
+func TestGuideProperNames(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	h, err := s.Hints("chin", "", "")
+	if err != nil || len(h.Words) != 3 || h.Words[0].Text != "chin" || h.Words[1].Spelling != "Chinese" || h.Words[2].Spelling != "China" {
+		t.Fatal(h, err)
+	}
+	if err = s.SaveLookup("x", "Welcome to China!", "欢迎来到中国！"); err != nil {
+		t.Fatal(err)
+	}
+	h, err = s.Hints("Welcome to chin", "", "")
+	if err != nil || len(h.Lines) != 1 || len(h.Words) != 3 || h.Words[1].Spelling != "China" {
+		t.Fatal(h, err)
+	}
+}

@@ -37,3 +37,24 @@ func TestContinueTypingAfterExactMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestProperNames(t *testing.T) {
+	// chine and its plural are themselves valid dictionary matches.
+	for _, q := range []string{"chine", "chines"} {
+		if got := Suggest(q); len(got) < 2 || got[1].Spelling != "Chinese" {
+			t.Errorf("%s: %+v", q, got)
+		}
+	}
+	for q, want := range map[string]string{"china": "China", "CHINESE": "Chinese", "English": "English", "beijing": "Beijing", "japan": "Japan", "us": "us", "confirmed": "confirmed"} {
+		w, ok := Exact(q)
+		if !ok || w.Spelling != want || w.Meaning == "" {
+			t.Errorf("%s: %+v", q, w)
+		}
+	}
+	for q, want := range map[string]string{"CHINA": "China", "Chinese": "Chinese", "中国": "China", "中文": "Chinese"} {
+		got := Suggest(q)
+		if len(got) == 0 || got[0].Spelling != want || got[0].Phones == "" {
+			t.Errorf("%s: %+v", q, got)
+		}
+	}
+}

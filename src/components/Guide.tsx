@@ -8,6 +8,7 @@ import "./guide.css";
 
 export type Word = {
   Text: string;
+  Spelling?: string;
   Meaning: string;
   IPA: string;
   Phones: string;
@@ -46,7 +47,7 @@ const groups: Record<string, string> = {
   because: "be cause",
 };
 function wordDetails(word: Word) {
-  const spelling = groups[word.Text]?.replaceAll(" ", " · ") ?? word.Text;
+  const spelling = groups[word.Text]?.replaceAll(" ", " · ") ?? word.Spelling ?? word.Text;
   return [spelling, word.IPA && "/" + word.IPA + "/",
     word.Base && word.Base !== word.Text && "原形 " + word.Base,
     word.Meaning].filter(Boolean).join("\n");
@@ -149,7 +150,7 @@ export function Guide() {
   ));
   const words = (Words ?? []).map(w => (
     <div className="hint" key={`word:${w.Text}`} title={wordDetails(w)}>
-      <span className="spelling">{line(w.Text)}</span>
+      <span className="spelling">{line(w.Spelling || w.Text)}</span>
       <small className="gloss">{w.Meaning.split(/[;；\n]/, 1)[0]}</small>
       {w.IPA && <small className="ipa">/{w.IPA}/</small>}
     </div>

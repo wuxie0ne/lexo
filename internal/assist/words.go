@@ -21,7 +21,11 @@ var CMU string
 //go:embed ECDICT-LICENSE
 var ECD string
 
-type Word struct{ Text, Meaning, IPA, Phones, Base string }
+type Word struct {
+	Text, Meaning, IPA, Phones, Base string
+	// Text stays folded for history scoring and deduplication.
+	Spelling string
+}
 
 var gloss = map[string]string{"confirm": "确认；证实", "verify": "核实；验证", "ensure": "确保", "acknowledge": "承认；确认收到", "resolve": "解决；决定", "configure": "配置；设置", "issue": "问题；议题；发行", "make sure": "确保；确认"}
 
@@ -54,15 +58,16 @@ var dict = sync.OnceValue(func() *dictionary {
 		if len(p) != 5 {
 			continue
 		}
-		w := p[0]
+		w := strings.ToLower(p[0])
 		i := len(d.list)
 		if g := gloss[w]; g != "" {
 			p[1] = g + "；" + p[1]
 		}
-		d.list = append(d.list, Word{w, p[1], p[2], p[4], w})
+		d.list = append(d.list, Word{Text: w, Meaning: p[1], IPA: p[2], Phones: p[4], Base: w, Spelling: p[0]})
 		d.exact[w] = i
 		for _, x := range strings.Split(p[3], "/") {
 			k, v, _ := strings.Cut(x, ":")
+			v = strings.ToLower(v)
 			if v != "" && strings.Contains("dp3is", k) {
 				if _, ok := d.exact[v]; !ok {
 					d.exact[v] = i
@@ -101,6 +106,9 @@ func Exact(q string) (Word, bool) {
 		return Word{}, false
 	}
 	w := d.list[i]
+	if w.Text != q {
+		w.Spelling = q
+	}
 	w.Text = q
 	return w, true
 }
@@ -158,7 +166,7 @@ func Suggest(q string) []Word {
 		q = strings.TrimLeftFunc(q, func(r rune) bool { return !unicode.Is(unicode.Han, r) })
 		for _, i := range d.index[string([]rune(q)[0])] {
 			if pos := strings.Index(d.list[i].Meaning, q); pos >= 0 {
-				hits = append(hits, hit{i, min(4, pos/24)})
+				hits = append(hits, hit{i, min(4, pos/8)})
 			}
 		}
 	} else {

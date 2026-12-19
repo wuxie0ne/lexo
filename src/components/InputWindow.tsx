@@ -241,9 +241,9 @@ export function InputWindow({
           className="local-word"
           key={w.Text}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => inspect(w.Text)}
+          onClick={() => inspect(w.Spelling || w.Text)}
         >
-          <b>{w.Text}</b> {w.IPA}　{w.Meaning.slice(0, 38)}
+          <b>{w.Spelling || w.Text}</b> {w.IPA}　{w.Meaning.slice(0, 38)}
         </div>
       ))}
       {error && <div role="alert">{error}</div>}
